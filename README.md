@@ -109,7 +109,7 @@ dsh plugin --profile web add ralphflow-dsh
 
 **宿主重启 / 进程退出**：属主心跳失联 → 实例标**中断**（`host_restarted`），不再显示“执行中”；状态、判定与产出都保留，`/ralphflow-continue` 恢复。另一个活着的 dsh 正在驱动同一个实例时不会被误标（心跳还在走）。
 
-跑完后报告归档到**项目根**的 `.dsh/ralph-flow/reports/`，交付物在 `.dsh/ralph-flow/artifacts/<产出目录名>/`（两者永久保留）。
+跑完后报告归档到**项目根**的 `.dsh/ralph-flow/reports/`，交付物在 `.dsh/ralph-flow/artifacts/<产出目录名>/`（两者永久保留）。完成、取消或暂停时，同一目录还会落一份机器可读的 `<实例ID>.json`（见[结构化终态 JSON](https://github.com/534529531/ralph-flow-dsh/blob/main/docs/commands.md#结构化终态-json无头宿主读取)）：宿主与脚本读字段，不必解析报告正文。
 
 **项目根**与 dsh 原生 Skill 同一条规则：从会话的当前目录（`/cd` 之后按新目录）向上最近的含 `.git` 的祖先目录；没有 `.git` 就用该目录本身。同一仓库的任意子目录会话共享同一套资产、实例、报告与产出。用户级资产在 `$DSH_HOME/ralph-flow/`（`DSH_HOME` 支持 `~`，空值视为未设置，缺省 `~/.dsh`）。
 
@@ -125,6 +125,8 @@ dsh plugin --profile web add ralphflow-dsh
 | `RALPH_FLOW_HEADLESS=1`（或插件配置 `ignoreWorkspaceWorkflows: true`） | 工作流发现与加载跳过项目级 `workflows/` 与 `graphs/`，只认 `$DSH_HOME/ralph-flow/` 与内置；带顶层 `manual_step` 的 Flow / Graph 在加载期拒绝（没有人能放行审查门） | 未设置：项目根 > 用户级 > 内置 |
 
 两个开关互相独立，工厂场景通常都打开；取值规则（哪些值算关闭、`~` 与相对路径怎么解析、配置与环境变量谁优先）见[命令参考的环境变量表](https://github.com/534529531/ralph-flow-dsh/blob/main/docs/commands.md#环境变量)。
+
+**退出后怎么裁定真实终态**：Flow 进入完成 / 取消 / 暂停时，在生效状态目录的 `reports/<实例ID>.json` 落一份机器可读记录（`status` + `pauseReason` + `reportPath` + `updatedAt`）；运行中不产生该文件，恢复后旧记录移除，再次完成或取消时同一文件更新为最新状态。宿主只读字段，不用正则解析中文报告。字段与语义见[结构化终态 JSON](https://github.com/534529531/ralph-flow-dsh/blob/main/docs/commands.md#结构化终态-json无头宿主读取)。
 
 ### 定义你自己的工作流
 

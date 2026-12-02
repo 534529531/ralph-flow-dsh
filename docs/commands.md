@@ -200,6 +200,35 @@ tail -10 .dsh/ralph-flow/instances/<实例ID>/execution.log
 
 **归档是永久的，实例是临时的。** 完成/取消时：报告归档 → 从实例列表除名 → 销毁实例目录。报告归档失败时**不销毁**实例目录（宁可留一个可见残留，也不静默丢掉轨迹），`/ralphflow-doctor` 会报出来。
 
+### 结构化终态 JSON（无头宿主读取）
+
+Flow 进入终态（完成 / 取消）或暂停态时，`reports/<实例ID>.json` 同时落一份机器可读记录（每个实例一份，与 Markdown 报告同目录）。无头宿主据此裁定真实终态，不必解析中文报告：
+
+```json
+{
+  "schemaVersion": 1,
+  "instanceId": "loop-...-ab12",
+  "workflow": "loop",
+  "status": "done",
+  "pauseReason": null,
+  "reportPath": "/run/ralph-afk/ralph-flow/reports/loop-...-ab12.md",
+  "updatedAt": "2026-12-02T07:17:35.810Z"
+}
+```
+
+| 字段 | 含义 |
+|---|---|
+| `schemaVersion` | 契约版本，当前 `1` |
+| `instanceId` / `workflow` | 实例 ID 与工作流名 |
+| `status` | `done`（完成）/ `cancelled`（取消）/ `paused`（暂停） |
+| `pauseReason` | 仅 `paused` 有值，与引擎真实暂停原因一致（`max_failures` / `check_infra` / `no_submit` / `user_stop` / `host_restarted` …）；其余为 `null` |
+| `reportPath` | 已归档 Markdown 报告的绝对路径；尚未归档的暂停态为 `null` |
+| `updatedAt` | 这份记录最后一次写入的 ISO 时间戳 |
+
+- **只写终态与暂停态**：运行中不产生该文件；恢复运行后旧的 `paused` 记录被移除；暂停后再次完成/取消时，同一文件更新为最新状态。
+- **原子写**：同目录临时文件 + rename，读者看不到半写文件。
+- **落点跟随运行态**：默认 `<项目根>/.dsh/ralph-flow/reports/`；设置 `RALPH_FLOW_STATE_DIR` 时只写该外部目录。
+
 ---
 
 ## 目录结构
@@ -217,6 +246,7 @@ tail -10 .dsh/ralph-flow/instances/<实例ID>/execution.log
 │       └── worktrees/              # 仅 Graph：每节点独立 worktree（节点分支 ralphflow-node/<实例>/<节点>）
 ├── reports/                        # 完成/取消后归档（永久）
 │   ├── <实例ID>.md
+│   ├── <实例ID>.json               # 仅 Flow：结构化终态记录（暂停时也写）
 │   └── <实例ID>-execution.log
 └── artifacts/                      # 每实例隔离的产出（永久；只有空目录随实例销毁）
     └── <产出目录名>/

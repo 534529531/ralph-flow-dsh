@@ -307,6 +307,8 @@ check_voting 条目 model  >  步骤 check_model  >  全局 adversarial_check.mo
 
 `writeState` 会 `mkdirSync` 实例目录，因此**销毁后不得再写状态**。
 
+**结构化终态记录**：Flow 进入终态（完成 / 取消）或暂停态时，`reports/<实例ID>.json` 落一份机器可读记录（状态、暂停原因、报告路径）；暂停态在暂停当时写，恢复运行后移除，完成/取消时更新为最新状态。字段见[命令参考 → 结构化终态 JSON](commands.md#结构化终态-json无头宿主读取)。
+
 ---
 
 ## 日志
@@ -333,6 +335,8 @@ check_voting 条目 model  >  步骤 check_model  >  全局 adversarial_check.mo
 ├── graphs/             # 本项目自定义 Graph 资产（<名字>/graph.yaml）
 ├── instances/<实例ID>/  # 活跃实例：state.json + execution.log（结束时销毁）
 ├── reports/            # 完成/取消后归档（永久）
+│   ├── <实例ID>.md
+│   └── <实例ID>.json   # 仅 Flow：结构化终态记录（暂停时也写）
 └── artifacts/<产出目录名>/  # 每实例隔离的交付物（永久；只有空目录会随实例销毁）
 ```
 

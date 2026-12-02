@@ -250,6 +250,8 @@ console.log("\nS3 运行期投递调用点清单（改了清单就必须来改�
     "src/skills.ts": { deliverDirective: 0, deliverNotice: 1, deliverRound: 0, notify: 0 },
     "src/status-contract.ts": { deliverDirective: 0, deliverNotice: 0, deliverRound: 0, notify: 0 },
     "src/status-service.ts": { deliverDirective: 0, deliverNotice: 0, deliverRound: 0, notify: 0 },
+    // 结构化终态记录：纯文件 I/O（原子落盘 / 移除），不投递任何东西。
+    "src/terminal.ts": { deliverDirective: 0, deliverNotice: 0, deliverRound: 0, notify: 0 },
     "src/tools.ts": { deliverDirective: 8, deliverNotice: 0, deliverRound: 0, notify: 0 },
     "src/typert.ts": { deliverDirective: 0, deliverNotice: 0, deliverRound: 0, notify: 0 },
     // 未完成项归一化：纯函数，两个引擎共用，不投递任何东西。
