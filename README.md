@@ -115,6 +115,17 @@ dsh plugin --profile web add ralphflow-dsh
 
 > **跑之前确认宿主有委派后端**：验证者需要一个**全新上下文**的子代理后端。dsh 0.2.1-rc.2 起验证者的身份与只读工具面经 `ralphflow-verifier` Agent Preset 提供，因此宿主还需装配 `agentPresets` 服务（标准 **web** 组合已带；headless 或自定义组合需要在 profile 里加 `@deepseek-ai/dsh-agent-preset-registry` 行）；旧版 0.2.0 则使用 persona / toolFilter 通道。缺少这些能力时，验证会以**基础设施故障**暂停（`check_infra`），`/ralphflow-continue` 只会重派、无法让它通过——这时需要先在 dsh 里启用支持该能力的后端。
 
+### 无头运行（嵌入自治工厂）
+
+无人值守运行时有两件事必须与交互式使用分开：运行态不能污染被管理的业务仓库，工作流来源不能由被管理的仓库决定。
+
+| 开关 | 作用 | 缺省 |
+|------|------|------|
+| `RALPH_FLOW_STATE_DIR=<目录>`（或插件配置 `stateDir`） | `instances/`、`reports/`、`artifacts/`（Graph 另含节点 worktree）全部落这个目录；项目根下**不建** `.dsh/ralph-flow/`。报告里的产出目录与执行日志改写为绝对路径 | 未设置：`<项目根>/.dsh/ralph-flow/` |
+| `RALPH_FLOW_HEADLESS=1`（或插件配置 `ignoreWorkspaceWorkflows: true`） | 工作流发现与加载跳过项目级 `workflows/` 与 `graphs/`，只认 `$DSH_HOME/ralph-flow/` 与内置；带顶层 `manual_step` 的 Flow / Graph 在加载期拒绝（没有人能放行审查门） | 未设置：项目根 > 用户级 > 内置 |
+
+两个开关互相独立，工厂场景通常都打开；取值规则（哪些值算关闭、`~` 与相对路径怎么解析、配置与环境变量谁优先）见[命令参考的环境变量表](https://github.com/534529531/ralph-flow-dsh/blob/main/docs/commands.md#环境变量)。
+
 ### 定义你自己的工作流
 
 ```yaml

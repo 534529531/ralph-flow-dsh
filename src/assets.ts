@@ -8,6 +8,7 @@
  */
 import { listWorkflowsIn, type WorkflowEntry } from "./engine.js";
 import { listGraphWorkflows, type GraphWorkflowEntry } from "./graph/assets.js";
+import type { RuntimeOptions } from "./paths.js";
 
 export type AssetKind = "flow" | "graph";
 
@@ -33,15 +34,18 @@ export interface UnifiedAssetEntry {
   conflict?: boolean;
 }
 
-/** 只读清单（给动态技能用；不校验内容，避免会话创建时读整棵目录）。 */
-export function discoverAssetsIn(workspace: string): AssetSummary[] {
+/**
+ * 只读清单（给动态技能用；不校验内容，避免会话创建时读整棵目录）。
+ * `runtime` 与引擎同一条来源规则：无头运行时项目级资产不参与发现。
+ */
+export function discoverAssetsIn(workspace: string, runtime: RuntimeOptions = {}): AssetSummary[] {
   const out: AssetSummary[] = [];
   const seen = new Set<string>();
-  for (const workflow of listWorkflowsIn(workspace)) {
+  for (const workflow of listWorkflowsIn(workspace, runtime)) {
     out.push({ name: workflow.name, desc: workflow.desc, kind: "flow", count: 0 });
     seen.add(workflow.name);
   }
-  for (const graph of listGraphWorkflows(workspace)) {
+  for (const graph of listGraphWorkflows(workspace, runtime)) {
     if (seen.has(graph.name)) continue;
     out.push({ name: graph.name, desc: graph.desc, kind: "graph", count: graph.nodes });
   }

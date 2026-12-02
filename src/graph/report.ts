@@ -5,8 +5,8 @@
  * 报告只指路，不复制执行日志原文（design §3.4）：验证者提示词/判定原文在 execution.log，
  * 这里只写判定结论、逐条证据摘要与产物引用。
  */
-import path from "node:path";
 import { formatDuration } from "../engine.js";
+import { displayPath } from "../paths.js";
 import { pauseLabel } from "../pause.js";
 import { nodeNameOf, nodeStatusOf, NODE_STATUS_LABELS, projectionOf, type GraphInstanceState, type GraphAttempt } from "./state.js";
 
@@ -30,9 +30,13 @@ function artifactLine(attempt: GraphAttempt | undefined): string {
 export interface GraphReportInput {
   instanceId: string;
   workspace: string;
-  statePath: string;
   reportPath: string;
-  artifactsRelDir: string;
+  /** 归档后的执行日志路径（与报告同目录；外部化时也在项目根之外）。 */
+  logPath: string;
+  /** 产出目录的展示路径（外部化时绝对路径）。 */
+  artifactsDirLabel: string;
+  /** 运行态是否外部化：决定报告与日志给绝对路径还是工作区相对路径。 */
+  external: boolean;
 }
 
 export function buildGraphReport(state: GraphInstanceState, input: GraphReportInput): string {
@@ -52,9 +56,9 @@ export function buildGraphReport(state: GraphInstanceState, input: GraphReportIn
     `- 开始：${startedAt}`,
     `- 结束：${endedAt}`,
     `- 总耗时：${formatDuration(duration)}`,
-    `- 产出目录：${code(`${input.artifactsRelDir}/`)}`,
-    `- 本报告：${code(`${path.relative(input.workspace, input.reportPath).split(path.sep).join("/")}`)}`,
-    `- 执行日志：${code(`.dsh/ralph-flow/reports/${input.instanceId}-execution.log`)}`,
+    `- 产出目录：${code(`${input.artifactsDirLabel}/`)}`,
+    `- 本报告：${code(displayPath(input.workspace, input.reportPath, input.external))}`,
+    `- 执行日志：${code(displayPath(input.workspace, input.logPath, input.external))}`,
     "- 资产：",
     `  - id：${code(asset.id)}`,
     `  - 版本：${code(state.graph.asset_hash)}`,
@@ -64,7 +68,7 @@ export function buildGraphReport(state: GraphInstanceState, input: GraphReportIn
     "",
   ];
 
-  const projection = projectionOf(state, input.instanceId);
+  const projection = projectionOf(state, input.instanceId, input.reportPath);
   const completed = asset.nodes.filter((node) => nodeStatusOf(state, node) === "completed").length;
   const unfinished = asset.nodes.length - completed;
   const success = projectionStatus === "completed" && unfinished === 0;

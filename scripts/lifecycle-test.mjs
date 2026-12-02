@@ -347,7 +347,7 @@ console.log("\nL10 老 state.json 兼容：产出目录回退 instId（验收 11
   const st = engine.readState(id);
   check("老 state.json 仍可读", !!st && st.active === true);
   check("缺字段 → 产出目录回退 instId", engine.artifactsDirOf(id).endsWith(path.join("artifacts", id)), engine.artifactsDirOf(id));
-  check("产出相对路径同样回退 instId", engine.artifactsRelDirOf(id).endsWith(`/artifacts/${id}`), engine.artifactsRelDirOf(id));
+  check("产出展示路径同样回退 instId", engine.artifactsDisplayDirOf(id).endsWith(`/artifacts/${id}`), engine.artifactsDisplayDirOf(id));
   engine.onSubmit(sid, "完成");
   await sleep();
   const report = fs.readFileSync(reportPathOf(ws, id), "utf-8");

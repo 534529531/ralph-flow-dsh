@@ -21,7 +21,6 @@ import { defineTool } from "@deepseek-ai/dsh-tools";
 import { pauseLabel } from "../pause.js";
 import { OWNER_HEARTBEAT_REFRESH_MS, ownerAlive, ownerRecheckMs, runtimeId, stampOwner } from "../owner.js";
 import {
-  RALPH_FLOW_DIR,
   SUBMIT_REMINDER_STALL_LIMIT,
   makeArtifactsDirName,
   type EnginePorts,
@@ -37,6 +36,7 @@ import {
   type GraphAsset,
   type GraphNode,
 } from "./asset.js";
+import { displayPath, resolveRalphFlowLayout, type RuntimeOptions } from "../paths.js";
 import { checkDefinition, checkVersion, type CheckDefinition } from "./check.js";
 import { assetReferenceSection, assetRootOf } from "../asset-path.js";
 import {
@@ -50,26 +50,24 @@ import {
   GRAPH_ACTIVE_STATUSES,
   acceptanceOfNode,
   attemptsOfNode,
-  graphArtifactsDirOf,
-  graphArtifactsRootOf,
-  graphInstanceDirOf,
-  graphInstancesDirOf,
-  graphNodeArtifactDirOf,
-  graphReportsDirOf,
-  graphRootOf,
-  graphStatePathOf,
+  graphArtifactsDirAt,
+  graphArtifactsRootAt,
+  graphInstanceDirAt,
+  graphInstancesDirAt,
+  graphNodeArtifactDirAt,
+  graphReportsDirAt,
   isGraphTerminal,
   latestAttemptOfNode,
-  listGraphStates,
+  listGraphStatesAt,
   nodeNameOf,
   nodeReleased,
   nodeStatusOf,
   projectionOf,
   pushGraphHistory,
-  readGraphState,
+  readGraphStateAt,
   verdictOfAttempt,
   waitingTodoOfNode,
-  writeGraphState,
+  writeGraphStateAt,
   type GraphAttempt,
   type GraphHumanTodo,
   type GraphInstanceState,
@@ -104,7 +102,7 @@ const MAX_INTEGRATION_RETRIES = 5;
 const MAX_LOG_SIZE_BYTES = 10 * 1024 * 1024;
 const MAX_LOG_ROTATIONS = 3;
 
-export interface GraphEngineOptions {
+export interface GraphEngineOptions extends RuntimeOptions {
   ctx: Context;
   ports: EnginePorts;
   workspace: string;
@@ -161,10 +159,6 @@ function uniqueId(asset: GraphAsset): string {
   return `${slug}-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
 }
 
-function relOrAbsolute(workspace: string, absolute: string): string {
-  return workspaceRelative(workspace, absolute) ?? absolute;
-}
-
 function syntheticStep(node: GraphNode, criteria: string): StepDef {
   return { id: node.id, do: node.do, check: criteria, desc: node.name ?? node.id };
 }
@@ -190,11 +184,20 @@ function classifyManualResponse(text: string): { kind: "approve" } | { kind: "re
 
 export function createGraphEngine(options: GraphEngineOptions) {
   const { ctx, ports, workspace } = options;
-  const root = graphRootOf(workspace);
+  // Flow 与 Graph 按同一条规则解析运行态布局（外部状态目录 / 无头模式）。
+  const layout = resolveRalphFlowLayout(workspace, options);
+  const root = layout.root;
+  const externalState = layout.external;
+  const headless = layout.headless;
   const graphsDir = graphWorkspaceDir(workspace);
-  const instancesDir = graphInstancesDirOf(workspace);
-  const reportsDir = graphReportsDirOf(workspace);
-  const artifactsRoot = graphArtifactsRootOf(workspace);
+  const instancesDir = graphInstancesDirAt(root);
+  const reportsDir = graphReportsDirAt(root);
+  const artifactsRoot = graphArtifactsRootAt(root);
+  /** 产出目录在报告/提示词里的写法（外部化时绝对路径，否则工作区相对路径）。 */
+  const artifactsDisplayRoot = displayPath(workspace, artifactsRoot, externalState);
+  /** 报告路径在人话里的写法（状态面、报告头共用同一份事实）。 */
+  const reportPathOf = (instId: string): string =>
+    displayPath(workspace, path.join(reportsDir, `${instId}.md`), externalState);
   const runs = new Map<string, RunContext>();
   const agentBindings = new Map<string, { instId: string; nodeId: string; attemptId: string; workerId: string }>();
   const log = (level: "info" | "warn" | "error", event: string, data?: unknown): void => {
@@ -202,13 +205,16 @@ export function createGraphEngine(options: GraphEngineOptions) {
   };
 
   function ensureLayout(): void {
-    for (const dir of [root, graphsDir, instancesDir, reportsDir, artifactsRoot]) {
+    const dirs = [root, instancesDir, reportsDir, artifactsRoot];
+    // 项目资产目录只在默认布局下创建：外部化/无头运行时不在目标仓库里留下 `.dsh/ralph-flow/`。
+    if (!externalState && !headless) dirs.push(graphsDir);
+    for (const dir of dirs) {
       try { fs.mkdirSync(dir, { recursive: true }); } catch {}
     }
   }
 
   function instanceDir(instId: string): string {
-    return graphInstanceDirOf(workspace, instId);
+    return graphInstanceDirAt(root, instId);
   }
 
   function logFileOf(instId: string): string {
@@ -261,13 +267,14 @@ export function createGraphEngine(options: GraphEngineOptions) {
     const reportPath = path.join(reportsDir, `${run.instId}.md`);
     try {
       fs.mkdirSync(reportsDir, { recursive: true });
-      const artifactsRelDir = `${RALPH_FLOW_DIR}/artifacts/${run.state.artifacts_dir_name}/nodes`;
+      const artifactsDirLabel = `${artifactsDisplayRoot}/${run.state.artifacts_dir_name}/nodes`;
       const content = buildGraphReport(run.state, {
         instanceId: run.instId,
         workspace,
-        statePath: graphStatePathOf(workspace, run.instId),
         reportPath,
-        artifactsRelDir,
+        logPath: archivedLogOf(run.instId),
+        artifactsDirLabel,
+        external: externalState,
       });
       const tmp = path.join(reportsDir, `.${run.instId}.${process.pid}.tmp`);
       fs.writeFileSync(tmp, content, "utf-8");
@@ -281,7 +288,7 @@ export function createGraphEngine(options: GraphEngineOptions) {
 
   function persist(run: RunContext): void {
     try {
-      writeGraphState(workspace, run.state, run.instId);
+      writeGraphStateAt(root, run.state, run.instId);
       ports.statusChanged?.();
     } catch (error) {
       log("error", "graph_state_write_failed", { instId: run.instId, error: msg(error) });
@@ -330,19 +337,19 @@ export function createGraphEngine(options: GraphEngineOptions) {
   // ── 资产发现 ────────────────────────────────────────────────────────────────
 
   function listWorkflows(): GraphWorkflowEntry[] {
-    return listGraphWorkflows(workspace);
+    return listGraphWorkflows(workspace, options);
   }
 
   function loadWorkflow(name: string) {
-    return loadGraphWorkflow(workspace, name);
+    return loadGraphWorkflow(workspace, name, options);
   }
 
   function readState(instId: string): GraphInstanceState | null {
-    return readGraphState(workspace, instId);
+    return readGraphStateAt(root, instId);
   }
 
   function listStates(): Array<{ id: string; state: GraphInstanceState }> {
-    return listGraphStates(workspace);
+    return listGraphStatesAt(root);
   }
 
   function activeInstanceOfSession(sessionId: string): { id: string; state: GraphInstanceState } | undefined {
@@ -593,7 +600,9 @@ export function createGraphEngine(options: GraphEngineOptions) {
     persist(run);
     const status = run.state.graph.status;
     const label = status === "completed" ? "完成" : status === "cancelled" ? "取消" : status === "failed" ? "失败" : status;
-    const reportLine = report ? `报告：\`${relOrAbsolute(workspace, report)}\`` : "报告写入失败，状态记录仍在 `instances/` 里。";
+    const reportLine = report
+      ? `报告：\`${displayPath(workspace, report, externalState)}\``
+      : `报告写入失败，状态记录仍在 \`${displayPath(workspace, instancesDir, externalState)}\` 里。`;
     notify(run, `Graph 实例 \`${run.instId}\` ${label}。${reportLine}`, `${status === "completed" ? "✅" : status === "cancelled" ? "⏹" : "❌"} Graph ${label}：${run.state.graph.asset.name}`);
     log(status === "failed" ? "warn" : "info", status === "completed" ? "graph_complete" : status === "cancelled" ? "graph_cancelled" : "graph_failed", { instId: run.instId });
     run.agents.clear();
@@ -738,7 +747,7 @@ export function createGraphEngine(options: GraphEngineOptions) {
     // 节点要在交卷前把新头合进来（它的分支会包含两者）。
     const baseline = recorded?.baseline ?? integration.current_commit;
     const branch = recorded?.branch ?? nodeBranchFor(run.instId, node.id);
-    const worktreePath = nodeWorktreePathOf(workspace, run.instId, node.id);
+    const worktreePath = nodeWorktreePathOf(root, run.instId, node.id);
     const existing = await ensureNodeWorktree(projectRoot, worktreePath, branch, baseline);
     attempt.workspace = { path: existing.path, baseline };
     if (!recorded) {
@@ -795,7 +804,7 @@ export function createGraphEngine(options: GraphEngineOptions) {
 
 
   function doPrompt(run: RunContext, node: GraphNode, attempt: GraphAttempt, rework: string, manual = ""): string {
-    const artifactPath = path.join(graphNodeArtifactDirOf(workspace, run.state, node.id, attempt.id), node.artifact);
+    const artifactPath = path.join(graphNodeArtifactDirAt(root, run.state, node.id, attempt.id), node.artifact);
     const lines = [
       `# Graph 节点执行 · ${node.id}`,
       "",
@@ -857,7 +866,7 @@ export function createGraphEngine(options: GraphEngineOptions) {
    * 不重复「完成条件」那类长文 —— 催促是低频的（≤2 次空回合 / 20 次总上限）。
    */
   function nodeRecap(run: RunContext, node: GraphNode, attempt: GraphAttempt): string {
-    const artifactPath = path.join(graphNodeArtifactDirOf(workspace, run.state, node.id, attempt.id), node.artifact);
+    const artifactPath = path.join(graphNodeArtifactDirAt(root, run.state, node.id, attempt.id), node.artifact);
     const refs = inputRefs(run, node);
     const assetRoot = assetRootOf(run.state.graph.asset_path);
 
@@ -1077,7 +1086,7 @@ export function createGraphEngine(options: GraphEngineOptions) {
         }
         const content = (args as { content?: unknown })?.content;
         if (typeof content !== "string" || content.length === 0) return "content 必须是非空字符串，产物未写入。";
-        const dir = graphNodeArtifactDirOf(workspace, run.state, node.id, attempt.id);
+        const dir = graphNodeArtifactDirAt(root, run.state, node.id, attempt.id);
         const file = path.join(dir, node.artifact);
         fs.mkdirSync(path.dirname(file), { recursive: true });
         fs.writeFileSync(file, content, "utf-8");
@@ -1139,7 +1148,7 @@ export function createGraphEngine(options: GraphEngineOptions) {
         const changes = await captureWorkspaceChanges(
           attempt.workspace.path,
           attempt.workspace.baseline ?? run.state.graph.integration?.baseline ?? "",
-          graphNodeArtifactDirOf(workspace, run.state, nodeId, attemptId),
+          graphNodeArtifactDirAt(root, run.state, nodeId, attemptId),
         );
         attemptsOfNode(run.state, nodeId).find((item) => item.id === attemptId)!.workspace_changes = {
           path: changes.path, sha256: changes.sha256, files: changes.files,
@@ -1184,7 +1193,7 @@ export function createGraphEngine(options: GraphEngineOptions) {
       assetPath: run.state.graph.asset_path,
       ...(run.state.owner_session ? { ownerSession: run.state.owner_session } : {}),
       checkIndex: 0,
-      artifactsRelDir: `${RALPH_FLOW_DIR}/artifacts/${run.state.artifacts_dir_name}/nodes/${node.id}/${attempt.id}`,
+      artifactsRelDir: `${artifactsDisplayRoot}/${run.state.artifacts_dir_name}/nodes/${node.id}/${attempt.id}`,
       signal: run.abort.signal,
       logEvent: (level, event, extra) => logEvent(run.instId, level, event, { ...(extra ?? {}), node: node.id, attempt: attempt.id }),
       graph: graphScope,
@@ -1483,7 +1492,7 @@ export function createGraphEngine(options: GraphEngineOptions) {
 
   function restoreRun(instId: string): RunContext | null {
     if (runs.has(instId)) return runs.get(instId)!;
-    const state = readGraphState(workspace, instId);
+    const state = readGraphStateAt(root, instId);
     if (!state) return null;
     const run: RunContext = {
       instId,
@@ -1556,7 +1565,7 @@ export function createGraphEngine(options: GraphEngineOptions) {
     if (delay <= 0) return;
     const timer = setTimeout(() => {
       try {
-        const state = readGraphState(workspace, instId);
+        const state = readGraphStateAt(root, instId);
         if (!state || !state.active || state.graph.status !== "running") return;
         if ((state.owner_heartbeat_at ?? 0) > beatAt) return; // 另一个活着的属主刚刷过
         const run = runs.get(instId) ?? restoreRun(instId);
@@ -1776,7 +1785,7 @@ export function createGraphEngine(options: GraphEngineOptions) {
     }
     // 保留的 worktree 连同它的 git 注册与目录原样留下；只在目录确实为空时收掉 worktrees 根。
     // 不递归删除：否则会把刚判定“保留”的目录一起抹掉，注册表还会留下 prunable。
-    const worktreesRoot = worktreeRootOf(workspace, id);
+    const worktreesRoot = worktreeRootOf(root, id);
     try {
       if (fs.existsSync(worktreesRoot) && fs.readdirSync(worktreesRoot).length === 0) fs.rmdirSync(worktreesRoot);
     } catch {}
@@ -1831,13 +1840,13 @@ export function createGraphEngine(options: GraphEngineOptions) {
     if (instanceRef) {
       const target = findInstance(sessionId, instanceRef);
       if (!target) return { ok: false, text: `没有找到 Graph 实例 \`${instanceRef}\`。` };
-      return { ok: true, text: formatProjection(projectionOf(target.state, target.id)) };
+      return { ok: true, text: formatProjection(projectionOf(target.state, target.id, reportPathOf(target.id))) };
     }
     const active = activeInstanceOfSession(sessionId);
     const retained = listStates().filter((entry) => entry.state.owner_session === sessionId).at(-1);
     const chosen = active ?? retained;
     if (!chosen) return { ok: false, text: "当前会话没有 Graph 实例。" };
-    return { ok: true, text: formatProjection(projectionOf(chosen.state, chosen.id)) };
+    return { ok: true, text: formatProjection(projectionOf(chosen.state, chosen.id, reportPathOf(chosen.id))) };
   }
 
   function listAll(): ToolResult {
@@ -1853,7 +1862,7 @@ export function createGraphEngine(options: GraphEngineOptions) {
     lines.push("", "## Graph 实例", "");
     if (states.length === 0) lines.push("（暂无 Graph 实例）");
     for (const { id, state } of states) {
-      const projection = projectionOf(state, id);
+      const projection = projectionOf(state, id, reportPathOf(id));
       lines.push(`- \`${id}\` — ${state.workflow_name} · ${projection.phase} · ${projection.counts.completed}/${projection.counts.total}`);
     }
     return { ok: true, text: lines.join("\n") };
@@ -1877,7 +1886,7 @@ export function createGraphEngine(options: GraphEngineOptions) {
     const states = listStates();
     if (states.length === 0) lines.push("（暂无 Graph 实例）");
     for (const { id, state } of states) {
-      const projection = projectionOf(state, id);
+      const projection = projectionOf(state, id, reportPathOf(id));
       if (state.active) {
         lines.push(`- \`${id}\` — ${state.workflow_name} · ${projection.phase}${state.graph.pause_reason ? `（${pauseLabel(state.graph.pause_reason)}）` : ""}`);
       } else {
@@ -1963,7 +1972,7 @@ export function createGraphEngine(options: GraphEngineOptions) {
     const retained = listStates().filter((entry) => entry.state.owner_session === sessionId).at(-1);
     const chosen = active ?? retained;
     if (!chosen) return { projection: null, error: null };
-    return { projection: projectionOf(chosen.state, chosen.id), error: null };
+    return { projection: projectionOf(chosen.state, chosen.id, reportPathOf(chosen.id)), error: null };
   }
 
   const graphEngineFace = {
@@ -1979,7 +1988,7 @@ export function createGraphEngine(options: GraphEngineOptions) {
     readState,
     listStates,
     instanceDir,
-    artifactsDirOf: (state: GraphInstanceState) => graphArtifactsDirOf(workspace, state),
+    artifactsDirOf: (state: GraphInstanceState) => graphArtifactsDirAt(root, state),
     start,
     submitFromAgent,
     continueInstance,
@@ -1995,7 +2004,7 @@ export function createGraphEngine(options: GraphEngineOptions) {
     uiStatus,
     activeInstanceOfSession,
     syncSession,
-    projectionOf: (state: GraphInstanceState, id: string) => projectionOf(state, id),
+    projectionOf: (state: GraphInstanceState, id: string) => projectionOf(state, id, reportPathOf(id)),
   };
 
   return graphEngineFace;

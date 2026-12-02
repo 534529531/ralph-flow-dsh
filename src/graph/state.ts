@@ -8,7 +8,7 @@
  */
 import fs from "node:fs";
 import path from "node:path";
-import { RALPH_FLOW_DIR, type HistoryEntry } from "../engine.js";
+import type { HistoryEntry } from "../engine.js";
 import { pauseLabel } from "../pause.js";
 import type { GraphAsset, GraphNode } from "./asset.js";
 import { nodeBranchFor } from "./branches.js";
@@ -132,41 +132,41 @@ export interface GraphInstanceState {
   history: HistoryEntry[];
 }
 
-export function graphRootOf(workspace: string): string {
-  return path.join(workspace, RALPH_FLOW_DIR);
+// ── 运行态路径：`root` 是运行态根（默认 `<项目根>/.dsh/ralph-flow`，外部化时 = 外部目录）──
+// 这里只接受**根**，不接受工作区：外部状态目录与项目根是两个不同的概念，混用一个参数会让
+// 「实例放哪」在两处调用里悄悄分叉。
+
+export function graphInstancesDirAt(root: string): string {
+  return path.join(root, "instances");
 }
 
-export function graphInstancesDirOf(workspace: string): string {
-  return path.join(graphRootOf(workspace), "instances");
+export function graphReportsDirAt(root: string): string {
+  return path.join(root, "reports");
 }
 
-export function graphReportsDirOf(workspace: string): string {
-  return path.join(graphRootOf(workspace), "reports");
+export function graphInstanceDirAt(root: string, instId: string): string {
+  return path.join(graphInstancesDirAt(root), instId);
 }
 
-export function graphInstanceDirOf(workspace: string, instId: string): string {
-  return path.join(graphInstancesDirOf(workspace), instId);
+export function graphStatePathAt(root: string, instId: string): string {
+  return path.join(graphInstanceDirAt(root, instId), "state.json");
 }
 
-export function graphStatePathOf(workspace: string, instId: string): string {
-  return path.join(graphInstanceDirOf(workspace, instId), "state.json");
+export function graphArtifactsRootAt(root: string): string {
+  return path.join(root, "artifacts");
 }
 
-export function graphArtifactsRootOf(workspace: string): string {
-  return path.join(graphRootOf(workspace), "artifacts");
+export function graphArtifactsDirAt(root: string, state: Pick<GraphInstanceState, "artifacts_dir_name">): string {
+  return path.join(graphArtifactsRootAt(root), state.artifacts_dir_name);
 }
 
-export function graphArtifactsDirOf(workspace: string, state: Pick<GraphInstanceState, "artifacts_dir_name">): string {
-  return path.join(graphArtifactsRootOf(workspace), state.artifacts_dir_name);
+export function graphNodeArtifactDirAt(root: string, state: Pick<GraphInstanceState, "artifacts_dir_name">, nodeId: string, attemptId: string): string {
+  return path.join(graphArtifactsDirAt(root, state), "nodes", nodeId, attemptId);
 }
 
-export function graphNodeArtifactDirOf(workspace: string, state: Pick<GraphInstanceState, "artifacts_dir_name">, nodeId: string, attemptId: string): string {
-  return path.join(graphArtifactsDirOf(workspace, state), "nodes", nodeId, attemptId);
-}
-
-export function readGraphState(workspace: string, instId: string): GraphInstanceState | null {
+export function readGraphStateAt(root: string, instId: string): GraphInstanceState | null {
   try {
-    const raw = fs.readFileSync(graphStatePathOf(workspace, instId), "utf-8");
+    const raw = fs.readFileSync(graphStatePathAt(root, instId), "utf-8");
     const parsed = JSON.parse(raw) as GraphInstanceState;
     if (!parsed || parsed.kind !== "graph" || !parsed.graph || !parsed.graph.asset) return null;
     // 宿主重开时宁可忽略一份损坏的保留实例，也不能让 restore/status 把 DSH 带崩。
@@ -199,9 +199,9 @@ export function readGraphState(workspace: string, instId: string): GraphInstance
   }
 }
 
-export function writeGraphState(workspace: string, state: GraphInstanceState, instId: string): void {
+export function writeGraphStateAt(root: string, state: GraphInstanceState, instId: string): void {
   state.updated_at = new Date().toISOString();
-  const dir = graphInstanceDirOf(workspace, instId);
+  const dir = graphInstanceDirAt(root, instId);
   fs.mkdirSync(dir, { recursive: true });
   const target = path.join(dir, "state.json");
   const tmp = path.join(dir, `.state.${process.pid}.tmp`);
@@ -209,15 +209,15 @@ export function writeGraphState(workspace: string, state: GraphInstanceState, in
   fs.renameSync(tmp, target);
 }
 
-/** 扫描本工作区所有 Graph 实例状态（包含已结束但保留的实例）。 */
-export function listGraphStates(workspace: string): Array<{ id: string; state: GraphInstanceState }> {
-  const dir = graphInstancesDirOf(workspace);
+/** 扫描运行态根下的所有 Graph 实例状态（包含已结束但保留的实例）。 */
+export function listGraphStatesAt(root: string): Array<{ id: string; state: GraphInstanceState }> {
+  const dir = graphInstancesDirAt(root);
   let entries: fs.Dirent[] = [];
   try { entries = fs.readdirSync(dir, { withFileTypes: true }); } catch { return []; }
   const out: Array<{ id: string; state: GraphInstanceState }> = [];
   for (const entry of entries) {
     if (!entry.isDirectory()) continue;
-    const state = readGraphState(workspace, entry.name);
+    const state = readGraphStateAt(root, entry.name);
     if (state) out.push({ id: entry.name, state });
   }
   return out.sort((left, right) => left.state.started_at.localeCompare(right.state.started_at));
@@ -370,7 +370,8 @@ function checkProjection(state: GraphInstanceState, node: GraphNode): GraphNodeP
   return { mode, status: verdict.status, reason: verdict.reason, reworks: state.graph.rework_counts[node.id] ?? 0 };
 }
 
-export function projectionOf(state: GraphInstanceState, id: string): GraphRunProjection {
+/** `reportPath` = 报告在人话里的写法（默认布局相对路径 / 外部化绝对路径），由调用方按运行态布局给。 */
+export function projectionOf(state: GraphInstanceState, id: string, reportPath: string): GraphRunProjection {
   const nodes = state.graph.asset.nodes.map((node): GraphNodeProjection => {
     const status = nodeStatusOf(state, node);
     const attempt = latestAttemptOfNode(state, node.id);
@@ -486,7 +487,7 @@ export function projectionOf(state: GraphInstanceState, id: string): GraphRunPro
     },
     startedAt: state.started_at,
     updatedAt: state.updated_at,
-    report: isGraphTerminal(state.graph.status) ? `${RALPH_FLOW_DIR}/reports/${id}.md` : null,
+    report: isGraphTerminal(state.graph.status) ? reportPath : null,
   };
 }
 

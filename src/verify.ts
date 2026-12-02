@@ -206,7 +206,9 @@ const VERIFIER_TOOL_ALLOW = ["read", "grep", "glob", "bash", "read_image"] as co
 
 function resolveToolAllow(ctx: Context): string[] {
   try {
-    const schemas = (ctx.tools as { schemas(scope?: unknown): { name: string }[] }).schemas();
+    // 宿主 0.2.3 的 ToolsService 类型不再声明 `schemas`，但运行期仍可直接调用；
+    // 走 `unknown` 转一手，保持运行期行为与旧版本一致（缺失时由下面的 catch 兜底）。
+    const schemas = (ctx.tools as unknown as { schemas(scope?: unknown): { name: string }[] }).schemas();
     const names = new Set(schemas.map((s) => s.name));
     return VERIFIER_TOOL_ALLOW.filter((n) => names.has(n));
   } catch {

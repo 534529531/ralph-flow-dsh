@@ -11,7 +11,7 @@ import { createHash } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { promisify } from "node:util";
-import { graphInstanceDirOf } from "./state.js";
+import { graphInstanceDirAt } from "./state.js";
 import { INTEGRATION_BRANCH_PREFIX, NODE_BRANCH_PREFIX, integrationBranchFor, nodeBranchFor } from "./branches.js";
 
 const execFile = promisify(execFileCallback);
@@ -94,12 +94,13 @@ export async function containsCommit(cwd: string, ancestor: string, descendant: 
   }
 }
 
-export function worktreeRootOf(workspace: string, instId: string): string {
-  return path.join(graphInstanceDirOf(workspace, instId), WORKTREES_DIRNAME);
+/** 节点 worktree 的根：跟随运行态根（外部化时也在项目根之外，不污染目标仓库）。 */
+export function worktreeRootOf(root: string, instId: string): string {
+  return path.join(graphInstanceDirAt(root, instId), WORKTREES_DIRNAME);
 }
 
-export function nodeWorktreePathOf(workspace: string, instId: string, nodeId: string): string {
-  return path.join(worktreeRootOf(workspace, instId), nodeId);
+export function nodeWorktreePathOf(root: string, instId: string, nodeId: string): string {
+  return path.join(worktreeRootOf(root, instId), nodeId);
 }
 
 async function listedWorktrees(root: string): Promise<Set<string>> {

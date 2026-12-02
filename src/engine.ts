@@ -13,7 +13,15 @@ import { normalizeUnfinished } from "./unfinished.js";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import yaml from "js-yaml";
-import { userRalphFlowDir } from "./paths.js";
+import {
+  RALPH_FLOW_DIR,
+  assetSearchDirs,
+  displayPath,
+  headlessModeEnabled,
+  resolveRalphFlowLayout,
+  userRalphFlowDir,
+  type RuntimeOptions,
+} from "./paths.js";
 import {
   FLOW_ENTRY_FILE,
   assetCandidates,
@@ -43,13 +51,10 @@ export { MAX_VOTERS };
 export { formatVotingFailureReason, formatVotingPassReason, formatVotingInfraReason, voterProgressLine, voterStatusLabel };
 
 /**
- * 项目内的运行时根目录。**项目根 dot-dir**（§1.8）：项目根 = 最近的含 `.git` 的祖先目录，
- * 与原生 Skill 的 `<projectRoot>/.dsh/skills` 用同一条规则；用户级命名空间
- * `<DSH_HOME>/ralph-flow/` 由 `paths.ts` 解析。
- *
- * 注意：这里是**项目根相对路径**（含 `/`），`path.join(projectRoot, RALPH_FLOW_DIR)` 仍成立。
+ * 项目内的运行时根目录名。定义在 `paths.ts`（运行态布局的唯一解析点），这里只转出，
+ * 让 `lib/engine.js` 仍是路径常量与引擎的既有入口。
  */
-export const RALPH_FLOW_DIR = ".dsh/ralph-flow";
+export { RALPH_FLOW_DIR };
 /** 每实例产出目录的目录名（§1.7，与 opencode 同名） */
 const ARTIFACTS_DIRNAME = "artifacts";
 
@@ -1206,8 +1211,9 @@ export interface VerifyRequest {
    */
   voter?: { index: number; count: number; check: string };
   /**
-   * 本实例产出目录的**工作区相对路径**（§1.7，正斜杠）。
-   * 验证者继承父会话工作区，因此用它就能读到 DO 的产出；CHECK 提示词据此注入「产出目录」。
+   * 本实例产出目录的**展示路径**（§1.7，正斜杠）。
+   * 默认是工作区相对路径（验证者继承父会话工作区，按它就能读到 DO 的产出）；外部状态目录下
+   * 运行态不在工作区里，给绝对路径。CHECK 提示词据此注入「产出目录」。
    */
   artifactsRelDir: string;
   /**
@@ -1399,9 +1405,11 @@ export function globalWorkflowsDirOf(): string {
  * **必须包含内置工作流**（`loop`/`spec`）——它们不落盘，只存在于插件目录，漏掉就会让
  * `/ralphflow-loop`、`/ralphflow-spec` 消失。项目根里的同名文件遮蔽内置（有意行为）。
  */
-export function listWorkflowsIn(workspace: string): Array<{ name: string; desc: string }> {
-  const found = new Map<string, string>(); // name → 入口文件路径（项目根优先，其次用户级，最后内置）
-  for (const dir of [path.join(workspace, RALPH_FLOW_DIR, "workflows"), globalWorkflowsDirOf()]) {
+export function listWorkflowsIn(workspace: string, runtime: RuntimeOptions = {}): Array<{ name: string; desc: string }> {
+  const found = new Map<string, string>(); // name → 入口文件路径（项目根优先，其次用户级，最后内置；无头时只剩后两者）
+  // 无头运行的工作流来源隔离与引擎加载面同一条规则：只认用户级与内置。
+  const headless = headlessModeEnabled(runtime.ignoreWorkspaceWorkflows);
+  for (const dir of assetSearchDirs(workspace, "workflows", headless)) {
     for (const [name, file] of discoverAssetsIn(dir, FLOW_ENTRY_FILE)) {
       if (!found.has(name)) found.set(name, file);
     }
@@ -1421,14 +1429,21 @@ export function listWorkflowsIn(workspace: string): Array<{ name: string; desc: 
   });
 }
 
-export function createEngine(projectDir: string, ports: EnginePorts) {
-  const root = path.join(projectDir, RALPH_FLOW_DIR);
-  const instancesDir = path.join(root, "instances");
-  const workflowsDir = path.join(root, "workflows");
-  const reportsDir = path.join(root, "reports");
-  const artifactsDir = path.join(root, ARTIFACTS_DIRNAME);
-  // 用户级工作流目录：`<DSH_HOME|~/.dsh>/ralph-flow/workflows`（与项目根同名命名空间）
-  const globalWorkflowsDir = globalWorkflowsDirOf();
+export function createEngine(projectDir: string, ports: EnginePorts, runtime: RuntimeOptions = {}) {
+  // 运行态布局只有一处解析（外部状态目录 / 无头模式都在这里落定）：Flow 与 Graph 共用同一份
+  // 根，报告、产出、实例目录绝不会一半在项目根、一半在外部目录。
+  const layout = resolveRalphFlowLayout(projectDir, runtime);
+  const root = layout.root;
+  const instancesDir = layout.instancesDir;
+  const workflowsDir = layout.workflowsDir;
+  const reportsDir = layout.reportsDir;
+  const artifactsDir = layout.artifactsDir;
+  /** 运行态在项目根之外：报告与提示词里的路径必须给绝对路径（工作区里读不到相对路径）。 */
+  const externalState = layout.external;
+  /** 无头运行：项目级资产不可信，人工审查门没人放行。 */
+  const headless = layout.headless;
+  /** 报告目录在人类可读文案里的写法（默认沿用工作区相对路径，外部化时给绝对路径）。 */
+  const reportsDirLabel = displayPath(projectDir, reportsDir, externalState);
   /**
    * 实例 → 在飞取消信号集合（取消/重开/暂停时中止验证者，不白烧 token）。
    *
@@ -1532,14 +1547,20 @@ export function createEngine(projectDir: string, ports: EnginePorts) {
   /**
    * 产出目录的**工作区相对路径**（正斜杠，可嵌进 DO/CHECK 提示词）。
    * 验证者继承父会话工作区，所以这个路径对它同样可读。
+   *
+   * 外部化时运行态不在工作区里：这里改给**绝对路径**，否则执行者与验证者都会按工作区
+   * 解析出一个不存在的目录。
    */
-  function artifactsRelDirOf(instId: string): string {
-    return `${RALPH_FLOW_DIR}/${ARTIFACTS_DIRNAME}/${artifactsDirNameOf(instId)}`;
+  function artifactsDisplayDirOf(instId: string): string {
+    return displayPath(projectDir, path.join(artifactsDir, artifactsDirNameOf(instId)), externalState);
   }
 
-  /** 报告的**工作区相对路径**（完成/取消消息、历史列表、状态查询共用同一份事实） */
-  function reportRelPathOf(instId: string): string {
-    return `${RALPH_FLOW_DIR}/reports/${instId}.md`;
+  /**
+   * 报告的路径（完成/取消消息、历史列表、状态查询共用同一份事实）。
+   * 默认是工作区相对路径；外部化时给绝对路径，报告在项目根之外也指得准。
+   */
+  function reportPathOf(instId: string): string {
+    return displayPath(projectDir, path.join(reportsDir, `${instId}.md`), externalState);
   }
 
   // ─── 执行日志（JSONL，docs/v2/execution-log-brief.md）───────────────────────
@@ -1650,7 +1671,11 @@ export function createEngine(projectDir: string, ports: EnginePorts) {
   }
 
   function ensureLayout(): void {
-    for (const p of [root, instancesDir, workflowsDir, reportsDir, artifactsDir]) {
+    const dirs = [root, instancesDir, reportsDir, artifactsDir];
+    // 项目资产目录只在默认布局下创建：外部化/无头运行时**绝不**在目标仓库里留下
+    // `.dsh/ralph-flow/`（那是「零污染」契约，也是 git status 保持干净的前提）。
+    if (!externalState && !headless) dirs.push(workflowsDir);
+    for (const p of dirs) {
       try { fs.mkdirSync(p, { recursive: true }); } catch {}
     }
     // 内置工作流**有意不落盘**（对齐 opencode/claude 的 ensureProjectWorkflows）：
@@ -1673,8 +1698,15 @@ export function createEngine(projectDir: string, ports: EnginePorts) {
   const KNOWN_WF_KEYS = new Set(["kind", "description", "manual_step", "adversarial_check", "auto_reset", "steps"]);
 
   function knownWorkflowDirs(): string[] {
-    // 单根：本项目根的工作流目录 + 用户级目录（内置工作流不落盘，由 builtinWorkflowPath 回落）
-    return [workflowsDir, globalWorkflowsDir];
+    // 单根：本项目根的工作流目录 + 用户级目录（内置工作流不落盘，由 builtinWorkflowPath 回落）。
+    // 无头运行只认用户级与内置：受管业务仓库里放同名文件不能覆盖工厂内置 Flow。
+    return assetSearchDirs(projectDir, "workflows", headless);
+  }
+
+  /** 「工作流能放哪」的文案：无头模式不把作者引向被忽略的项目资产目录。 */
+  function workflowPlacementText(name: string): string {
+    const dir = knownWorkflowDirs()[0]!;
+    return `${dir}/${name}/workflow.yaml（目录形态；单文件 ${dir}/${name}.yaml 也识别）`;
   }
 
   function workflowPaths(name: string): string[] {
@@ -1742,7 +1774,7 @@ export function createEngine(projectDir: string, ports: EnginePorts) {
       if (p) { try { raw = fs.readFileSync(p, "utf-8"); usedPath = p; } catch {} }
     }
     if (raw === undefined) {
-      problems.push(`未找到工作流 "${name}"。把资产放到 ${workflowsDir}/<name>/workflow.yaml（目录形态；单文件 ${workflowsDir}/<name>.yaml 也识别）即可被加载。`);
+      problems.push(`未找到工作流 "${name}"。把资产放到 ${workflowPlacementText("<name>")} 即可被加载。`);
       return { def: null, problems, warnings };
     }
     raw = raw.replace(/^\uFEFF/, "");
@@ -1875,7 +1907,7 @@ export function createEngine(projectDir: string, ports: EnginePorts) {
         if (subName === "") {
           problems.push(`步骤 \`${s.id}\` 写了 \`workflow\` 但没有给出要调用的工作流名（必须是非空字符串，例如 \`workflow: analyze\`）。调用点以 \`workflow:\` 声明委托（此时 \`do\` 可省略；写了就是这段子工作流的任务）。`);
         } else if (/[\\/]/.test(subName)) {
-          problems.push(`步骤 \`${s.id}\` 的 \`workflow: ${subName}\` 含路径分隔符：\`workflow\` 只能是工作流**名**（对应目录 \`${workflowsDir}/<名字>/workflow.yaml\`、全局目录或内置同名资产），不能是路径。`);
+          problems.push(`步骤 \`${s.id}\` 的 \`workflow: ${subName}\` 含路径分隔符：\`workflow\` 只能是工作流**名**（对应目录 \`${knownWorkflowDirs()[0]!}/<名字>/workflow.yaml\`${headless ? "、内置同名资产" : "、全局目录或内置同名资产"}），不能是路径。`);
         }
         if (s.id.includes(SUBWORKFLOW_ID_SEP)) {
           problems.push(`调用点 \`${s.id}\` 的 id 含 \`${SUBWORKFLOW_ID_SEP}\`：展开后步骤 id 是 \`调用点id${SUBWORKFLOW_ID_SEP}子步骤id\`，调用点 id 含分隔符会与展开结果撞名。请把 id 改成不含 \`${SUBWORKFLOW_ID_SEP}\` 的名字。`);
@@ -2154,6 +2186,17 @@ export function createEngine(projectDir: string, ports: EnginePorts) {
       problems.push(`manual_step 引用了不存在的步骤：${unknownManual.map((m) => `\`${m}\``).join("、")}（审查门会静默失效，必须修正拼写或删掉）。`);
       return { def: null, problems, warnings };
     }
+    // ── 无头运行：人工审查门没人放行 ────────────────────────────────────────────
+    // 无头会话里没有人类可以执行 `/ralphflow-continue`，实例会停在一个永远等不到确认的
+    // 审查门上（画面上看起来像「卡住」，没有任何错误）。因此加载期就拒绝整份定义，
+    // 让启动失败得响亮而不是运行到一半静默停摆。
+    if (headless && manualSet.size > 0) {
+      problems.push(
+        `工作流 \`${name}\` 声明了人工审查门（\`manual_step\`：${[...manualSet].map((m) => `\`${m}\``).join("、")}），但本次是无头运行：没有会话能执行 \`/ralphflow-continue\` 放行它。`
+        + `无头运行只接受没有审查门的工作流：请删掉顶层 \`manual_step\`，让每一步由独立验证者的判定自动推进；需要人工审查的工作流放到交互式会话里运行。`,
+      );
+      return { def: null, problems, warnings };
+    }
     // 子工作流里的 `adversarial_check.model` 下沉到它各步的 `check_model`（对齐 opencode 的
     // 逐字段继承）：**只在子层加载时**做，且只填「自己没填或填了但无效」的步骤 ——
     // 父级的 `adversarial_check` 是整份定义的兜底、不区分层次，帮不了子层。
@@ -2364,7 +2407,8 @@ export function createEngine(projectDir: string, ports: EnginePorts) {
     const startedAt = field("开始");
     const endedAt = field("结束");
     const artifactsRel = strip(field("产出目录"));
-    const artifactsDirName = artifactsRel ? artifactsRel.replace(/\/+$/, "").split("/").pop() : undefined;
+    // 产出目录可能是工作区相对路径或绝对路径：只看最后一段目录名。
+    const artifactsDirName = artifactsRel ? path.basename(artifactsRel.replace(/[\\/]+$/, "")) : undefined;
     const workflow = /^#\s*ralphflow 报告 ·\s*(.+)$/m.exec(text)?.[1]?.trim();
     const statusLabel = statusRaw.includes("完成") ? "完成" : statusRaw.includes("取消") ? "取消" : undefined;
     return {
@@ -2393,7 +2437,7 @@ export function createEngine(projectDir: string, ports: EnginePorts) {
       const id = f.replace(/\.md$/, "");
       let text = "";
       try { text = fs.readFileSync(path.join(reportsDir, f), "utf-8"); } catch {}
-      return parseReportHeader(`${RALPH_FLOW_DIR}/reports/${f}`, id, text);
+      return parseReportHeader(reportPathOf(id), id, text);
     });
     const key = (h: HistoryInfo) => {
       const t = h.endedAt ? new Date(h.endedAt).getTime() : NaN;
@@ -2546,7 +2590,7 @@ export function createEngine(projectDir: string, ports: EnginePorts) {
     continuation?: { count: number; items: string[] },
   ): string {
     const idx = wf.steps.findIndex((s) => s.id === step.id) + 1;
-    const rel = artifactsRelDirOf(instId);
+    const rel = artifactsDisplayDirOf(instId);
     const hasCheck = stepHasVerification(step);
     const voters = voterCountOf(step);
     const assetRef = assetReferenceSection(assetRootOf(assetPathOfStep(wf, step)));
@@ -2723,7 +2767,7 @@ export function createEngine(projectDir: string, ports: EnginePorts) {
       verdict = await ports.verify({
         instId, step, workflow: wf, userTask: effectiveTaskOf(step, state.user_task),
         assetPath: assetPathOfStep(wf, step),
-        ownerSession: state.owner_session, checkIndex, artifactsRelDir: artifactsRelDirOf(instId),
+        ownerSession: state.owner_session, checkIndex, artifactsRelDir: artifactsDisplayDirOf(instId),
         // 验证模型优先级链（对齐 opencode resolveVerifierModel）：
         //   步骤 check_model  >  全局 adversarial_check.model  >  发起会话当前模型
         //（没有覆盖时不传 agentOptions，由宿主 resolveChildAgentOptions 继承父级）
@@ -2828,7 +2872,7 @@ export function createEngine(projectDir: string, ports: EnginePorts) {
         ownerSession: state.owner_session, checkIndex: index,
         // 该票的专属检查依据 + 序号：verify.ts 据此生成「你是 N 个之一」的投票提示词。
         voter: { index: index + 1, count, check: entry.check },
-        artifactsRelDir: artifactsRelDirOf(instId),
+        artifactsRelDir: artifactsDisplayDirOf(instId),
         // 模型优先级链（对齐 opencode）：**该票 `model`** > 全局 `adversarial_check.model` >
         // 发起会话当前模型。（`check_voting` 与步骤 `check_model` 同写是加载期硬错误，
         // 所以这条链上没有 check_model 那一级。）
@@ -3130,7 +3174,7 @@ export function createEngine(projectDir: string, ports: EnginePorts) {
     // 销毁顺序与失败分支都在 destroyInstance 里（不变量 2/3）。
     const destroyed = destroyInstance(instId, "done", state);
     if (destroyed) {
-      const rel = reportRelPathOf(instId);
+      const rel = reportPathOf(instId);
       // 诚实播报：只有**复查确认**实例目录真没了，才说「已销毁」；否则如实说残留并指向 doctor。
       if (destroyed.instanceDirRemoved) {
         notify(
@@ -3168,7 +3212,7 @@ export function createEngine(projectDir: string, ports: EnginePorts) {
     const instId = stateIds.get(state);
     const ended = state.history.some((h) => h.event === "cancelled") ? "cancelled" : "done";
     const uiRef: WorkflowUiRef | undefined = !state.active && instId && fs.existsSync(path.join(reportsDir, `${instId}.md`))
-      ? { v: 1, runId: instId, reportRef: reportRelPathOf(instId), ended } : undefined;
+      ? { v: 1, runId: instId, reportRef: reportPathOf(instId), ended } : undefined;
     const ok = ports.deliverNotice(state.owner_session, text, summary, { dedupe: false, ...(uiRef ? { uiRef } : {}) });
     if (!ok) log("warn", "deliver_notice_failed", { instId: state.owner_session });
   }
@@ -3342,7 +3386,7 @@ export function createEngine(projectDir: string, ports: EnginePorts) {
     every?: RoundResetCounter,
   ): ResetRequest {
     const idx = wf.steps.findIndex((s) => s.id === step.id) + 1;
-    const rel = artifactsRelDirOf(instId);
+    const rel = artifactsDisplayDirOf(instId);
     const hasCheck = stepHasVerification(step);
     const voters = voterCountOf(step);
     const contract = hasCheck
@@ -3620,7 +3664,7 @@ export function createEngine(projectDir: string, ports: EnginePorts) {
       const stats = stepStatsOf(state, endTs);
       const totalMs = Math.max(0, endTs - new Date(state.started_at).getTime());
       const totalFails = stats.reduce((a, s) => a + s.retries, 0);
-      const artifactsRel = artifactsRelDirOf(instId);
+      const artifactsRel = artifactsDisplayDirOf(instId);
       const lines = [
         `# ralphflow 报告 · ${wf.name}`,
         "",
@@ -3635,7 +3679,7 @@ export function createEngine(projectDir: string, ports: EnginePorts) {
         // §3.1：报告只新增**这一行**指路，其余内容逐字节不变（验收 2 用 diff 证明）。
         // 只在运行期日志确实存在时才写：日志压根没写出来时不指一个不存在的文件（诚实优先，
         // 也让「日志写失败」这件事在报告里表现为**少一行**而不是**假指路**）。
-        ...(fs.existsSync(logFileOf(instId)) ? [`- 执行日志：\`${RALPH_FLOW_DIR}/reports/${instId}-execution.log\``] : []),
+        ...(fs.existsSync(logFileOf(instId)) ? [`- 执行日志：\`${displayPath(projectDir, archivedLogOf(instId), externalState)}\``] : []),
         "",
         "## 步骤耗时与重试",
         "",
@@ -3695,7 +3739,7 @@ export function createEngine(projectDir: string, ports: EnginePorts) {
         notify(
           s,
           `⚠️ 实例 \`${instId}\` 的报告归档失败，已**保留**实例目录与 \`state.json\`，未销毁。\n\n` +
-          `请检查工作区 \`${RALPH_FLOW_DIR}/reports/\` 是否可写（例如被同名文件占位）。\n` +
+          `请检查报告目录 \`${reportsDirLabel}/\` 是否可写（例如被同名文件占位）。\n` +
           `报告不会自动补写；残留可用 \`/ralphflow-doctor\` 查看，确认无需保留后可手动删除该实例目录。`,
           `⚠️ 报告归档失败，实例 ${instId} 未销毁`,
         );
@@ -4607,7 +4651,7 @@ export function createEngine(projectDir: string, ports: EnginePorts) {
     // 取消 = 与完成同一条销毁路径（归档报告 → 销毁实例目录 → 删空产出目录）。
     const destroyed = destroyInstance(instId, "cancelled", state);
     if (destroyed) {
-      const rel = reportRelPathOf(instId);
+      const rel = reportPathOf(instId);
       const head = `🛑 实例 \`${instId}\` 已取消${reason ? `：${reason}` : ""}。报告已归档到 \`${rel}\`。`;
       if (destroyed.instanceDirRemoved) {
         notify(state, head, `🛑 ralphflow 实例已取消（报告 ${rel}）`);
@@ -4639,7 +4683,7 @@ export function createEngine(projectDir: string, ports: EnginePorts) {
       if (mine) return { ok: true, text: renderInstance(mine, sessionId) };
       const all = listInstances();
       if (all.length > 0) return { ok: true, text: renderActiveOverview(all, sessionId) };
-      return { ok: true, text: `当前没有活跃实例。用 \`/ralphflow-start <工作流> <任务>\` 启动；已结束的运行：报告在 \`${RALPH_FLOW_DIR}/reports/\`。` };
+      return { ok: true, text: `当前没有活跃实例。用 \`/ralphflow-start <工作流> <任务>\` 启动；已结束的运行：报告在 \`${reportsDirLabel}/\`。` };
     }
     const info = listInstances().find((i) => i.id === instanceRef || i.id.startsWith(instanceRef));
     if (info) return { ok: true, text: renderInstance(info, sessionId) };
@@ -4662,7 +4706,7 @@ export function createEngine(projectDir: string, ports: EnginePorts) {
           ].filter(Boolean).join("\n"),
         };
       }
-      return { ok: true, text: `找不到活跃实例 \`${instanceRef}\`，也没有与它匹配的历史报告。用 \`/ralphflow-list\` 查看活跃实例，或直接看 \`${RALPH_FLOW_DIR}/reports/\`。` };
+      return { ok: true, text: `找不到活跃实例 \`${instanceRef}\`，也没有与它匹配的历史报告。用 \`/ralphflow-list\` 查看活跃实例，或直接看 \`${reportsDirLabel}/\`。` };
     }
   }
 
@@ -4756,7 +4800,7 @@ export function createEngine(projectDir: string, ports: EnginePorts) {
   function nextActionHint(s: InstanceState, instId?: string, step?: StepDef): string | undefined {
     if (!s.active) {
       // 基本不可达：实例一旦结束就被销毁。保留但改为**指向精确报告路径**。
-      const rel = instId ? `\`${reportRelPathOf(instId)}\`` : "`" + RALPH_FLOW_DIR + "/reports/`";
+      const rel = instId ? `\`${reportPathOf(instId)}\`` : "`" + reportsDirLabel + "/`";
       return `工作流已结束，历史在报告里：${rel}；要再跑一次用 \`/ralphflow-start <工作流> <任务>\`。`;
     }
     if (s.paused) {
@@ -4842,7 +4886,7 @@ export function createEngine(projectDir: string, ports: EnginePorts) {
     //
     // **数据面 `listHistory()` 仍然保留**：doctor 的孤儿产出体检与 status 的历史报告查找
     // 都靠它 —— 去掉的是「列表里这一节」，不是「读历史的能力」。
-    body.push("", `已结束的运行：报告在 \`${RALPH_FLOW_DIR}/reports/\`（不在此逐个列出；报告与产出永久保留，只能由你显式删除）。`);
+    body.push("", `已结束的运行：报告在 \`${reportsDirLabel}/\`（不在此逐个列出；报告与产出永久保留，只能由你显式删除）。`);
     return { ok: true, text: head.concat(body).join("\n") };
   }
 
@@ -4854,12 +4898,13 @@ export function createEngine(projectDir: string, ports: EnginePorts) {
    */
   function diagnoseInstanceDirs(): string[] {
     const issues: string[] = [];
+    const instancesLabel = displayPath(projectDir, instancesDir, externalState);
     let entries: Array<{ name: string; isDirectory(): boolean }> = [];
     try { entries = fs.readdirSync(instancesDir, { withFileTypes: true }); } catch { return issues; }
     for (const e of entries) {
       if (!e.isDirectory()) continue;
       const id = e.name;
-      const label = `instances/${id}/`;
+      const label = `${instancesLabel}/${id}/`;
       const sp = path.join(instancesDir, id, "state.json");
       if (!fs.existsSync(sp)) {
         issues.push(`实例目录 \`${label}\` 缺少 state.json —— 所有工具都看不到它。若是残留目录可直接删除`);
@@ -4885,6 +4930,7 @@ export function createEngine(projectDir: string, ports: EnginePorts) {
   /** 孤儿产出：`artifacts/<name>/` 既无对应报告、也无对应活跃实例（通常来自被手动清理的实例）。同样只报不删。 */
   function diagnoseOrphanArtifacts(): string[] {
     const issues: string[] = [];
+    const artifactsLabel = displayPath(projectDir, artifactsDir, externalState);
     const claimed = new Set<string>();
     for (const { state } of listInstances()) if (state.artifacts_dir_name) claimed.add(state.artifacts_dir_name);
     // Graph 实例与 Flow 共用 artifacts/；它们的产出目录同样不是孤儿（kind 只作数据读取）。
@@ -4902,7 +4948,7 @@ export function createEngine(projectDir: string, ports: EnginePorts) {
     try { entries = fs.readdirSync(artifactsDir, { withFileTypes: true }); } catch { return issues; }
     for (const e of entries) {
       if (!e.isDirectory() || claimed.has(e.name)) continue;
-      issues.push(`产出目录 \`artifacts/${e.name}/\` 既无对应报告、也无对应实例目录（通常来自被手动清理的实例）—— 只报告，不删除`);
+      issues.push(`产出目录 \`${artifactsLabel}/${e.name}/\` 既无对应报告、也无对应实例目录（通常来自被手动清理的实例）—— 只报告，不删除`);
     }
     return issues;
   }
@@ -5072,7 +5118,7 @@ export function createEngine(projectDir: string, ports: EnginePorts) {
 
   /** Resolve only an exact trusted report id, never a browser-supplied filesystem path. */
   function uiReport(ref: WorkflowUiRef): WorkflowStatus | null {
-    if (!/^[a-zA-Z0-9_-]+$/.test(ref.runId) || ref.reportRef !== reportRelPathOf(ref.runId)) return null;
+    if (!/^[a-zA-Z0-9_-]+$/.test(ref.runId) || ref.reportRef !== reportPathOf(ref.runId)) return null;
     let report: HistoryInfo;
     try { report = parseReportHeader(ref.reportRef, ref.runId, fs.readFileSync(path.join(reportsDir, `${ref.runId}.md`), "utf-8")); }
     catch { return null; }
@@ -5086,7 +5132,7 @@ export function createEngine(projectDir: string, ports: EnginePorts) {
     root, instancesDir, workflowsDir, reportsDir, projectDir,
     ensureLayout, listWorkflows, loadWorkflow,
     readState, listInstances, listHistory, instanceDir,
-    artifactsDirOf, artifactsRelDirOf, reportRelPathOf, destroyInstance,
+    artifactsDirOf, artifactsDisplayDirOf, reportPathOf, destroyInstance,
     start, onSubmit, noteAssistantText, remindToSubmit, pauseForUserStop, continueInstance, resetCurrent, rewindTo, cancelInstance, statusOf, listAll, restore, diagnose,
     activeInstanceOfSession, uiStatus, uiReport,
   };
