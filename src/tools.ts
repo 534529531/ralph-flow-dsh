@@ -309,7 +309,7 @@ export function registerCommands(deps: ToolContext & { handlers: Map<string, Too
       description: "列出可用工作流与活跃实例。示例：/ralphflow-list",
       shim: () => ({
         kind: "directive",
-        text: "用户执行了 /ralphflow-list。请调用 `ralphflow_list` 工具获取数据，然后把「可用工作流」整理成**表格**（列：工作流 | 用途描述），把「活跃实例」按工具返回的字段简要列给用户（实例 id、工作流、任务、步骤、状态、属主），并转达工具给的「已结束的运行」报告目录。数据以工具返回为准，不要编造；没有就直说。工作流解析顺序：项目根（从当前目录向上最近的含 `.git` 的祖先目录）自定义 `.dsh/ralph-flow/workflows/` > 用户级 > 插件内置。",
+        text: "用户执行了 /ralphflow-list。请调用 `ralphflow_list` 工具获取数据，然后把「可用工作流」整理成**表格**（列：工作流 | 用途描述），把「活跃实例」按工具返回的字段简要列给用户（实例 id、工作流、任务、步骤、状态、属主），并转达工具给的「已结束的运行」报告目录。数据以工具返回为准，不要编造；没有就直说。工作流来源顺序：默认项目根（从当前目录向上最近的含 `.git` 的祖先目录）的自定义资产优先于用户级，用户级优先于插件内置；无头模式只认用户级与插件内置。",
       }),
     },
     {
@@ -322,7 +322,7 @@ export function registerCommands(deps: ToolContext & { handlers: Map<string, Too
         const reason = parts.length > 1 ? `，reason = \`${parts.slice(1).join(" ")}\`` : "";
         return {
           kind: "directive",
-          text: `用户执行了 /ralphflow-cancel，要取消工作流实例${instance}。请调用 \`ralphflow_cancel\` 工具${reason}——它会中止任何在飞的独立验证会话、把最终报告归档到精确路径（\`.dsh/ralph-flow/reports/<实例ID>.md\`）并销毁实例目录；产出目录保留。若报告归档失败，它会保留实例目录不销毁并告警，请如实转达。然后向用户简短确认已取消（或转达错误），并把报告路径给用户。`,
+          text: `用户执行了 /ralphflow-cancel，要取消工作流实例${instance}。请调用 \`ralphflow_cancel\` 工具${reason}——它会中止任何在飞的独立验证会话、把最终报告归档到精确路径并销毁实例目录；产出目录保留。若报告归档失败，它会保留实例目录不销毁并告警，请如实转达。然后向用户简短确认已取消（或转达错误），并把工具返回的报告路径给用户。`,
         };
       },
     },

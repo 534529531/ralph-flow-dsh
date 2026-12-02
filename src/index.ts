@@ -36,6 +36,16 @@ export const inject = ["tools", "commands", "skills", "subagents", "agents", "se
  */
 export interface Config {
   verifierProvider?: string;
+  /**
+   * 外部状态目录（等价于 `$RALPH_FLOW_STATE_DIR`）：`instances/`、`reports/`、`artifacts/`
+   * 全部落这里，项目根下**不建** `.dsh/ralph-flow/`。非空即启用；空值按未配置处理。
+   */
+  stateDir?: string;
+  /**
+   * 无头模式（等价于 `$RALPH_FLOW_HEADLESS=1`）：工作流发现与加载跳过项目级资产目录，
+   * 只认用户级与内置；带顶层 `manual_step` 的 Flow / Graph 在加载期拒绝（没有人能放行审查门）。
+   */
+  ignoreWorkspaceWorkflows?: boolean;
 }
 
 /**
@@ -76,6 +86,11 @@ export function apply(ctx: Context, config: Config = {}): void {
   // 未声明 Config schema（宿主不需要额外依赖），非法类型按未配置处理，不让 apply 抛错。
   const configuredProvider = typeof config?.verifierProvider === "string" ? config.verifierProvider.trim() : "";
   const verifierProvider = configuredProvider || DEFAULT_VERIFIER_PROVIDER;
+  /** 运行态选项：插件配置优先，缺省由 `paths.ts` 读环境变量。 */
+  const runtime = {
+    ...(typeof config?.stateDir === "string" && config.stateDir.trim() ? { stateDir: config.stateDir.trim() } : {}),
+    ...(config?.ignoreWorkspaceWorkflows === true ? { ignoreWorkspaceWorkflows: true } : {}),
+  };
   /** 插件加载目录的项目根（没有会话可问时的唯一回落；不再有环境变量旁路）。 */
   const workspace = projectRootOf(process.cwd());
   const log = (level: "info" | "warn" | "error", event: string, data?: unknown) => {
@@ -448,7 +463,7 @@ export function apply(ctx: Context, config: Config = {}): void {
     const key = ws && ws.trim() ? ws.trim() : workspace;
     let e = engines.get(key);
     if (!e) {
-      e = createFacade(key, { ctx, ports });
+      e = createFacade(key, { ctx, ports, ...runtime });
       engines.set(key, e);
       // **不在这里建目录**：engineFor 是所有工具（含只读的 list/doctor/status）的入口，
       // 在这里 ensureLayout 会让只读命令在用户从没用过 ralphflow 的项目里创建整棵
@@ -458,7 +473,7 @@ export function apply(ctx: Context, config: Config = {}): void {
       try { e.restore(); } catch (err) { log("warn", "restore_failed", { workspace: key, error: String(err) }); }
       // 工作流 → 快捷技能。带上会话 id：名字不合语法的工作流要**当场把原因说给用户听**
       // （引擎也可能由无会话的路径创建，那就只写日志 —— 见 src/skills.ts）。
-      try { registerWorkflowSkills?.(discoverAssetsIn(key), sessionId ? { sessionId } : undefined); } catch {}
+      try { registerWorkflowSkills?.(discoverAssetsIn(key, runtime), sessionId ? { sessionId } : undefined); } catch {}
     } else if (sessionId) {
       // 引擎已存在：**纯内存**重放还没告知过的拒绝理由（不重读目录 —— 工具调用是高频路径）
       try { reportWorkflowSkillRejections?.(sessionId); } catch {}
@@ -474,14 +489,14 @@ export function apply(ctx: Context, config: Config = {}): void {
       pause(session) {
         const cwd = cwdOf(session);
         const key = cwd ? projectRootOf(cwd) : workspace;
-        const engine = engines.get(key) ?? createFacade(key, { ctx, ports });
+        const engine = engines.get(key) ?? createFacade(key, { ctx, ports, ...runtime });
         return engine.pauseForUserStop(session.id);
       },
       async read(session) {
         // Viewing status never runs restore or registers skills / sends a notice.
         const cwd = cwdOf(session);
         const key = cwd ? projectRootOf(cwd) : workspace;
-        const engine = engines.get(key) ?? createFacade(key, { ctx, ports });
+        const engine = engines.get(key) ?? createFacade(key, { ctx, ports, ...runtime });
         const active = engine.uiStatus(session.id);
         const catalog = engine.viewerCatalog();
         if (active.status && engine.readState(active.status.id)?.active) return { ...active, catalog };
@@ -648,7 +663,7 @@ export function apply(ctx: Context, config: Config = {}): void {
         const s = session as { id?: string; header?: { cwd?: string } } | undefined;
         const cwd = cwdOf(s);
         if (!cwd) return;
-        try { registerWorkflowSkills?.(discoverAssetsIn(projectRootOf(cwd)), s?.id ? { sessionId: s.id } : undefined); } catch {}
+        try { registerWorkflowSkills?.(discoverAssetsIn(projectRootOf(cwd), runtime), s?.id ? { sessionId: s.id } : undefined); } catch {}
       });
     }
   } catch (e) {

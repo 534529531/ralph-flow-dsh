@@ -236,6 +236,8 @@ $DSH_HOME/ralph-flow/graphs/        # Graph：同上（<名字>/graph.yaml）
 
 **一个项目根一个引擎**：引擎的根就是项目根，所以列表、历史、`doctor`、自定义工作流查找全都落在同一个地方；同一仓库的任意子目录会话共享这套状态。不同项目根之间互相独立、互不可见，**没有全局索引**。
 
+**运行态外部化**（`RALPH_FLOW_STATE_DIR=<目录>` 或插件配置 `stateDir`）：`instances/`、`reports/`、`artifacts/`（Graph 另含节点 worktree）整体搬到该目录，项目根下不建 `.dsh/ralph-flow/`；报告里的产出目录与执行日志记为绝对路径。未设置时完全沿用上面的项目根布局。
+
 ---
 
 ## 环境变量
@@ -243,4 +245,6 @@ $DSH_HOME/ralph-flow/graphs/        # Graph：同上（<名字>/graph.yaml）
 | 变量 | 作用 | 缺省 |
 |------|------|------|
 | `DSH_HOME` | 用户级目录的根（`$DSH_HOME/ralph-flow/{workflows,graphs}/`，与原生 Skill 同一套解析） | `~/.dsh` |
+| `RALPH_FLOW_STATE_DIR` | 外部状态目录：`instances/`、`reports/`、`artifacts/` 落这个目录，项目根下不建 `.dsh/ralph-flow/`。插件配置 `stateDir` 优先；支持 `~`，相对路径按项目根解析 | 未设置（项目根布局） |
+| `RALPH_FLOW_HEADLESS` | 无头模式：工作流发现与加载只认用户级与内置；带顶层 `manual_step` 的 Flow / Graph 加载期拒绝。插件配置 `ignoreWorkspaceWorkflows: true` 与之等效；空值 / `0` / `false` / `no` / `off` = 关闭 | 未设置 |
 | `RALPHFLOW_LOG_MAX_BYTES` | 执行日志单文件轮转阈值（正整数） | 10 MB |
