@@ -70,6 +70,7 @@ opencode 的 `step-records.json` 是 `StepExecutionRecord[]`（`stepId/phase/sta
 
 - 报告内容与格式（除新增那一行指路）
 - 销毁七步与「报告归档失败 → 不销毁」不变量
+- （2026-12-02：七步之外新增 ①a「落结构化终态记录 `reports/<id>.json`」，七步的顺序与不变量一字未动，见 `design.md` §9「终态记录」）
 - 无 `check` 跳过对抗性验证、诚实标注口径（含 `check_skipped`）
 - 有 `check` 的全部行为
 - 判定落账与 fail-closed 判据

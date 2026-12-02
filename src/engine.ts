@@ -31,6 +31,14 @@ import {
   placementSection,
 } from "./asset-path.js";
 import { pauseLabel, type PauseReason } from "./pause.js";
+import {
+  type ArchiveStatus,
+  TERMINAL_RECORD_SCHEMA_VERSION,
+  type TerminalRecord,
+  type TerminalRecordStatus,
+  removeTerminalRecord,
+  writeTerminalRecord,
+} from "./terminal.js";
 import { OWNER_HEARTBEAT_REFRESH_MS, ownerAlive, ownerRecheckMs, runtimeId, stampOwner } from "./owner.js";
 import type { WorkflowStatus } from "./status-contract.js";
 import type { WorkflowUiRef } from "./message-source.js";
@@ -2267,11 +2275,70 @@ export function createEngine(projectDir: string, ports: EnginePorts, runtime: Ru
       fs.writeFileSync(tmp, JSON.stringify(persisted, null, 2), "utf-8");
       fs.renameSync(tmp, statePath(instId));
       statusErrors.delete(instId);
+      // 终态记录与 state 同一次写：state 是唯一事实源，记录只由它推导。
+      // 放在 rename 之后 —— 只有真正落盘的状态才能成为机器事实。sync 自身永不抛出。
+      syncTerminalRecord(state, instId);
     } catch (e) {
       statusErrors.set(instId, "状态写盘失败，当前显示最后确认值。请检查工作区权限或磁盘空间。");
       log("error", "state_write_failed", { instId, error: msg(e) });
     }
     publishStatus();
+  }
+
+  // ─── 结构化终态记录（reports/<instId>.json，契约见 terminal.ts）──────────────
+  //
+  // 两个写入点：暂停态由 `writeState` 统一同步（所有暂停入口都汇聚到它，不会漏），
+  // 终态由 `destroyInstance` 在报告归档后写（只有那时才有 reportPath）。
+  // 恢复运行后移除旧记录，避免一份过期的 `paused` 继续冒充真实状态。
+
+  /** 把 `state` 的暂停事实投影成记录；`done` / `cancelled` 由 {@link destroyInstance} 调用。 */
+  function writeTerminalRecordFor(
+    state: InstanceState,
+    instId: string,
+    status: TerminalRecordStatus,
+    reportPath: string | null,
+  ): void {
+    const record: TerminalRecord = {
+      schemaVersion: TERMINAL_RECORD_SCHEMA_VERSION,
+      instanceId: instId,
+      workflow: state.workflow_name,
+      status,
+      // 引擎的每条暂停路径都会写原因；手改过的老 state 缺字段时如实写 null，不编造原因。
+      pauseReason: status === "paused" ? (state.pause_reason ?? null) : null,
+      reportPath,
+      updatedAt: new Date().toISOString(),
+    };
+    try {
+      writeTerminalRecord(reportsDir, instId, record);
+    } catch (e) {
+      // 终态记录是派生事实：写失败只告警，绝不阻塞状态推进或实例销毁。
+      log("warn", "terminal_record_write_failed", { instId, status, error: msg(e) });
+    }
+  }
+
+  /** 暂停中 → 落一份 `paused`；其它（运行中 / 恢复后 / 残留）→ 移除旧记录。 */
+  function syncTerminalRecord(state: InstanceState, instId: string): void {
+    if (state.active && state.paused) {
+      if (!state.pause_reason) {
+        // 契约要求 `paused` 必带原因；引擎所有暂停路径都写了原因，缺字段只可能来自手改的
+        // 老状态。与其写一份不合契约的记录，不如不写（宿主 fail-closed）并留下告警。
+        log("warn", "terminal_record_pause_reason_missing", { instId });
+        removeTerminalRecordBestEffort(instId);
+        return;
+      }
+      writeTerminalRecordFor(state, instId, "paused", null);
+      return;
+    }
+    removeTerminalRecordBestEffort(instId);
+  }
+
+  function removeTerminalRecordBestEffort(instId: string): void {
+    try {
+      removeTerminalRecord(reportsDir, instId);
+    } catch (e) {
+      // 删不掉就说出来：一份过期的 paused 会让机器宿主误判真实终态。
+      log("warn", "terminal_record_remove_failed", { instId, error: msg(e) });
+    }
   }
 
   /** 某步当前的失败轮数（按步计数；缺省 0） */
@@ -3654,7 +3721,7 @@ export function createEngine(projectDir: string, ports: EnginePorts, runtime: Ru
    * {@link destroyInstance} 依赖这个 `null` 决定「不销毁实例」——宁可留一个
    * doctor 能报出来、可人工抢救的可见残留，也不能静默丢掉全部轨迹。
    */
-  function archiveReport(instId: string, state: InstanceState, wf: WorkflowDef, status: "done" | "cancelled"): string | null {
+  function archiveReport(instId: string, state: InstanceState, wf: WorkflowDef, status: ArchiveStatus): string | null {
     try {
       // 报告与实例同属一个工作区（单根：实例目录在哪，报告就归档到哪）
       const target = reportsDir;
@@ -3721,7 +3788,7 @@ export function createEngine(projectDir: string, ports: EnginePorts, runtime: Ru
    * 这样报告里带着刚落账的最终事件，且不必为了渲染报告再落一次盘。
    * `instanceDirRemoved` 让调用方能**诚实播报**：只有真删掉了才说「实例目录已销毁」。
    */
-  function destroyInstance(instId: string, status: "done" | "cancelled", state?: InstanceState):
+  function destroyInstance(instId: string, status: ArchiveStatus, state?: InstanceState):
     { reportPath: string; instanceDirRemoved: boolean; instanceDir: string } | null {
     const s = state ?? readState(instId);
     // 工作流加载不出来时也要能出报告：用 state 里的名字兜底，绝不让坏 YAML 变成「永不销毁」。
@@ -3736,6 +3803,9 @@ export function createEngine(projectDir: string, ports: EnginePorts, runtime: Ru
         // （这一步写 state 是安全的：实例目录本就存在且不打算删。）
         s.active = false;
         writeState(s, instId);
+        // 上一步的 writeState 会移除旧记录；这里补写**真实的**终态（报告没归档 → reportPath
+        // 为 null）。否则留在盘上的最后一份 `paused` 会冒充“当前仍暂停”，与 active=false 矛盾。
+        writeTerminalRecordFor(s, instId, status, null);
         notify(
           s,
           `⚠️ 实例 \`${instId}\` 的报告归档失败，已**保留**实例目录与 \`state.json\`，未销毁。\n\n` +
@@ -3746,6 +3816,10 @@ export function createEngine(projectDir: string, ports: EnginePorts, runtime: Ru
       }
       return null;
     }
+
+    // 1a) 结构化终态记录：报告路径只有归档成功后才存在，所以 done / cancelled 的机器事实
+    //     在这里落（暂停态已在 writeState 里同步过）。写入失败只告警（见 writeTerminalRecordFor）。
+    if (s) writeTerminalRecordFor(s, instId, status, reportPath);
 
     // 1b) 执行日志随报告一起归档（§3.1）：先落 `destroy` 事件、再拷副本，归档的日志因此以
     //     `destroy` 收尾（副本必须在删目录之前拷）。**日志归档失败只告警、不阻塞销毁** ——
