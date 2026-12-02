@@ -32,9 +32,10 @@ import {
 } from "./asset-path.js";
 import { pauseLabel, type PauseReason } from "./pause.js";
 import {
+  type ArchiveStatus,
   TERMINAL_RECORD_SCHEMA_VERSION,
   type TerminalRecord,
-  type TerminalStatus,
+  type TerminalRecordStatus,
   removeTerminalRecord,
   writeTerminalRecord,
 } from "./terminal.js";
@@ -2286,15 +2287,15 @@ export function createEngine(projectDir: string, ports: EnginePorts, runtime: Ru
 
   // ─── 结构化终态记录（reports/<instId>.json，契约见 terminal.ts）──────────────
   //
-  // 这里是 Flow **唯一**的同步点：暂停态由 `writeState` 统一同步（所有暂停入口都汇聚到它，
-  // 不会漏），终态由 `destroyInstance` 在报告归档成功后写（只有那时才有 reportPath）。
+  // 两个写入点：暂停态由 `writeState` 统一同步（所有暂停入口都汇聚到它，不会漏），
+  // 终态由 `destroyInstance` 在报告归档后写（只有那时才有 reportPath）。
   // 恢复运行后移除旧记录，避免一份过期的 `paused` 继续冒充真实状态。
 
   /** 把 `state` 的暂停事实投影成记录；`done` / `cancelled` 由 {@link destroyInstance} 调用。 */
   function writeTerminalRecordFor(
     state: InstanceState,
     instId: string,
-    status: TerminalStatus,
+    status: TerminalRecordStatus,
     reportPath: string | null,
   ): void {
     const record: TerminalRecord = {
@@ -2318,10 +2319,26 @@ export function createEngine(projectDir: string, ports: EnginePorts, runtime: Ru
   /** 暂停中 → 落一份 `paused`；其它（运行中 / 恢复后 / 残留）→ 移除旧记录。 */
   function syncTerminalRecord(state: InstanceState, instId: string): void {
     if (state.active && state.paused) {
+      if (!state.pause_reason) {
+        // 契约要求 `paused` 必带原因；引擎所有暂停路径都写了原因，缺字段只可能来自手改的
+        // 老状态。与其写一份不合契约的记录，不如不写（宿主 fail-closed）并留下告警。
+        log("warn", "terminal_record_pause_reason_missing", { instId });
+        removeTerminalRecordBestEffort(instId);
+        return;
+      }
       writeTerminalRecordFor(state, instId, "paused", null);
       return;
     }
-    removeTerminalRecord(reportsDir, instId);
+    removeTerminalRecordBestEffort(instId);
+  }
+
+  function removeTerminalRecordBestEffort(instId: string): void {
+    try {
+      removeTerminalRecord(reportsDir, instId);
+    } catch (e) {
+      // 删不掉就说出来：一份过期的 paused 会让机器宿主误判真实终态。
+      log("warn", "terminal_record_remove_failed", { instId, error: msg(e) });
+    }
   }
 
   /** 某步当前的失败轮数（按步计数；缺省 0） */
@@ -3704,7 +3721,7 @@ export function createEngine(projectDir: string, ports: EnginePorts, runtime: Ru
    * {@link destroyInstance} 依赖这个 `null` 决定「不销毁实例」——宁可留一个
    * doctor 能报出来、可人工抢救的可见残留，也不能静默丢掉全部轨迹。
    */
-  function archiveReport(instId: string, state: InstanceState, wf: WorkflowDef, status: "done" | "cancelled"): string | null {
+  function archiveReport(instId: string, state: InstanceState, wf: WorkflowDef, status: ArchiveStatus): string | null {
     try {
       // 报告与实例同属一个工作区（单根：实例目录在哪，报告就归档到哪）
       const target = reportsDir;
@@ -3771,7 +3788,7 @@ export function createEngine(projectDir: string, ports: EnginePorts, runtime: Ru
    * 这样报告里带着刚落账的最终事件，且不必为了渲染报告再落一次盘。
    * `instanceDirRemoved` 让调用方能**诚实播报**：只有真删掉了才说「实例目录已销毁」。
    */
-  function destroyInstance(instId: string, status: "done" | "cancelled", state?: InstanceState):
+  function destroyInstance(instId: string, status: ArchiveStatus, state?: InstanceState):
     { reportPath: string; instanceDirRemoved: boolean; instanceDir: string } | null {
     const s = state ?? readState(instId);
     // 工作流加载不出来时也要能出报告：用 state 里的名字兜底，绝不让坏 YAML 变成「永不销毁」。
@@ -3786,6 +3803,9 @@ export function createEngine(projectDir: string, ports: EnginePorts, runtime: Ru
         // （这一步写 state 是安全的：实例目录本就存在且不打算删。）
         s.active = false;
         writeState(s, instId);
+        // 上一步的 writeState 会移除旧记录；这里补写**真实的**终态（报告没归档 → reportPath
+        // 为 null）。否则留在盘上的最后一份 `paused` 会冒充“当前仍暂停”，与 active=false 矛盾。
+        writeTerminalRecordFor(s, instId, status, null);
         notify(
           s,
           `⚠️ 实例 \`${instId}\` 的报告归档失败，已**保留**实例目录与 \`state.json\`，未销毁。\n\n` +

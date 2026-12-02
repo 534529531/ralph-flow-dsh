@@ -126,7 +126,7 @@ dsh plugin --profile web add ralphflow-dsh
 
 两个开关互相独立，工厂场景通常都打开；取值规则（哪些值算关闭、`~` 与相对路径怎么解析、配置与环境变量谁优先）见[命令参考的环境变量表](https://github.com/534529531/ralph-flow-dsh/blob/main/docs/commands.md#环境变量)。
 
-**退出后怎么裁定真实终态**：Flow 进入完成 / 取消 / 暂停时，在生效状态目录的 `reports/<实例ID>.json` 落一份机器可读记录（`status` + `pauseReason` + `reportPath` + `updatedAt`）；运行中不产生该文件，恢复后旧记录移除，再次完成或取消时同一文件更新为最新状态。宿主只读字段，不用正则解析中文报告。字段与语义见[结构化终态 JSON](https://github.com/534529531/ralph-flow-dsh/blob/main/docs/commands.md#结构化终态-json无头宿主读取)。
+**退出后怎么裁定真实终态**：Flow 进入完成 / 取消 / 暂停时，在生效状态目录的 `reports/<实例ID>.json` 落一份机器可读记录（`schemaVersion` / `instanceId` / `workflow` / `status` / `pauseReason` / `reportPath` / `updatedAt`）；运行中不产生该文件，恢复后旧记录移除，再次完成或取消时同一文件更新为最新状态。宿主只读字段，不用正则解析中文报告。字段与语义见[结构化终态 JSON](https://github.com/534529531/ralph-flow-dsh/blob/main/docs/commands.md#结构化终态-json无头宿主读取)。
 
 ### 定义你自己的工作流
 

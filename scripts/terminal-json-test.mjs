@@ -340,5 +340,28 @@ console.log("\nT6 RALPH_FLOW_STATE_DIR：终态 JSON 只写外部状态目录，
   fs.rmSync(external, { recursive: true, force: true });
 }
 
+// ── T7 报告归档失败：落真实终态，不留下冒充的 paused 记录 ─────────────────────
+console.log("\nT7 报告归档失败：仍落真实终态（reportPath=null），旧 paused 记录不得冒充当前状态");
+{
+  const ws = fs.mkdtempSync(path.join(os.tmpdir(), "rf-terminal-archive-fail-"));
+  const { engine } = makeEngine(ws);
+  engine.ensureLayout();
+  const sid = "terminal-archive-fail";
+  engine.start("loop", "报告归档失败用例", sid);
+  const id = newest(engine);
+  engine.pauseForUserStop(sid);
+  check("前置：已有 paused 记录", readJson(engine, id).status === "paused");
+  // 用同名目录占位报告文件 → writeFileSync 必 EISDIR；与权限无关，任何用户都能注入。
+  fs.mkdirSync(mdPathOf(engine, id));
+  const r = engine.cancelInstance(sid, undefined, "归档失败后取消");
+  check("归档失败：取消动作仍返回（不抛）", r.ok === true, r.text);
+  check("归档失败：实例保留为未销毁的残留（active=false）", engine.readState(id)?.active === false, JSON.stringify(engine.readState(id)?.active));
+  const record = readJson(engine, id);
+  check("归档失败：终态记录是 cancelled，不是过期的 paused", record.status === "cancelled", JSON.stringify(record));
+  check("归档失败：reportPath 为 null（报告确实没归档）", record.reportPath === null, JSON.stringify(record.reportPath));
+  check("归档失败：pauseReason 清空", record.pauseReason === null, JSON.stringify(record.pauseReason));
+  fs.rmSync(ws, { recursive: true, force: true });
+}
+
 console.log(`\n${pass} passed, ${fail} failed`);
 process.exit(fail === 0 ? 0 : 1);

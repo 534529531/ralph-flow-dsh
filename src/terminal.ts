@@ -27,15 +27,18 @@ import type { PauseReason } from "./pause.js";
 /** 契约版本：宿主按这个字段判断解析规则；形状不兼容时才升。 */
 export const TERMINAL_RECORD_SCHEMA_VERSION = 1;
 
-/** 实例的三种终态/暂停态。 */
-export type TerminalStatus = "done" | "cancelled" | "paused";
+/** 记录的三种状态：终态（done / cancelled）与暂停态（paused）。 */
+export type TerminalRecordStatus = "done" | "cancelled" | "paused";
+
+/** 两个**终态**（会归档报告并销毁实例）；暂停态不在其中。 */
+export type ArchiveStatus = Exclude<TerminalRecordStatus, "paused">;
 
 /** 一份结构化终态记录（磁盘上的 `reports/<instanceId>.json`）。 */
 export interface TerminalRecord {
-  schemaVersion: number;
+  schemaVersion: typeof TERMINAL_RECORD_SCHEMA_VERSION;
   instanceId: string;
   workflow: string;
-  status: TerminalStatus;
+  status: TerminalRecordStatus;
   /** 暂停原因：仅 `status === "paused"` 时有值；引擎所有暂停路径都会写入原因。 */
   pauseReason: PauseReason | null;
   /** 已归档 Markdown 报告的绝对路径；未归档暂停态为 `null`。 */
@@ -44,15 +47,15 @@ export interface TerminalRecord {
 }
 
 /** 终态记录的文件路径：与 Markdown 报告同目录（`reports/`），按实例一份。 */
-export function terminalRecordPath(reportsDir: string, instanceId: string): string {
+function terminalRecordPath(reportsDir: string, instanceId: string): string {
   return path.join(reportsDir, `${instanceId}.json`);
 }
 
 /**
- * 原子写一份终态记录，返回文件绝对路径；失败**抛出**（临时文件已清理）。
+ * 原子写一份终态记录；失败**抛出**（临时文件已清理）。
  * 调用方负责把失败变成一条告警，而不是让实例卡在销毁前。
  */
-export function writeTerminalRecord(reportsDir: string, instanceId: string, record: TerminalRecord): string {
+export function writeTerminalRecord(reportsDir: string, instanceId: string, record: TerminalRecord): void {
   fs.mkdirSync(reportsDir, { recursive: true });
   const file = terminalRecordPath(reportsDir, instanceId);
   const tmp = path.join(reportsDir, `.${instanceId}.json.${process.pid}.tmp`);
@@ -63,10 +66,12 @@ export function writeTerminalRecord(reportsDir: string, instanceId: string, reco
     try { fs.rmSync(tmp, { force: true }); } catch {}
     throw error;
   }
-  return file;
 }
 
-/** 移除某个实例的终态记录（不存在是正常情况：运行中的实例本就不该有记录）。 */
+/**
+ * 移除某个实例的终态记录（不存在是正常情况：运行中的实例本就不该有记录）。
+ * 删除失败**抛出**：留着一份过期的 `paused` 会冒充真实状态，调用方必须把它变成告警。
+ */
 export function removeTerminalRecord(reportsDir: string, instanceId: string): void {
-  try { fs.rmSync(terminalRecordPath(reportsDir, instanceId), { force: true }); } catch {}
+  fs.rmSync(terminalRecordPath(reportsDir, instanceId), { force: true });
 }
