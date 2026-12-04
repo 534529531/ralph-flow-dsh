@@ -247,7 +247,7 @@ export function StatusControlView({
   const terminal = terminalStages.has(status.stage);
   const label = labels[status.stage];
   const text = status.kind === "graph"
-    ? `${status.graph?.phase ?? label}${status.graph?.counts ? ` · ${status.graph.counts.completed}/${status.graph.counts.total}` : ""}${connection === "live" ? "" : " · 同步中"}`
+    ? `${status.graph?.phase ?? label}${status.graph?.counts ? ` · ${status.graph.counts.completed}/${status.graph.counts.total}` : ""}`
     : terminal ? `${label} · 报告` : `${status.step} · ${status.stage === "paused" ? `返工 ${status.failures} 次` : `第 ${status.failures + 1} 轮`} · ${label}`;
   return <div ref={rootRef} style={{ position: "relative" }} onKeyDown={Portal ? undefined : (event) => {
     if (event.key !== "Escape") return;

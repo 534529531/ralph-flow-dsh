@@ -117,6 +117,7 @@ next-step 消息，正在收尾的回合就会被续上；而且收件箱里的�
 | `scripts/round-turn-test.mjs` | 真实运行用例：真实 `AgentLoop` + 真实 `Session`；stub 模型在 DO 之后主动结束回合，验「提醒落 next-turn 还是 next-step」（负对照把载体还原成 `steer`） |
 | `scripts/skills-surface-test.mjs` | 技能面用例替身：真 `SkillRegistry` / `CommandRuntime` / `SessionTitleService`；`steer` 是空实现（只记技能注册与命令解析，不投递） |
 | `scripts/stop-pause-test.mjs` | 停止按钮=暂停用例替身：真 `Session` + steer/append 记录，模拟宿主 `turn/end aborted/user` |
+| `scripts/status-capsule-test.mjs` | 状态胶囊用例替身：cordis `ctx.inject` 替身触发槽位注册，不投递会话消息 |
 | `smoke-client.mts` | 历史客户端冒烟：cordis ctx 替身的 `inject:` 属性，不是会话投递 |
 
 ## 行为判据（谁在守）
