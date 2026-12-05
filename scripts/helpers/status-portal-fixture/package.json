@@ -1,0 +1,18 @@
+{
+  "name": "status-portal-fixture",
+  "private": true,
+  "type": "module",
+  "description": "状态 UI 真机验收的受控宿主夹具：给尚未提供文档级 Portal 标准属性的 dsh 宿主注入等价 useDocumentPortal。",
+  "main": "./index.mjs",
+  "exports": {
+    ".": "./index.mjs",
+    "./client": "./client.js"
+  },
+  "dsh": {
+    "client": {
+      "platform": "web",
+      "inject": ["slots"],
+      "external": ["react", "react-dom"]
+    }
+  }
+}

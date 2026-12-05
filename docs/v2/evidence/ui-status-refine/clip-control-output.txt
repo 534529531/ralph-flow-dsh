@@ -1,0 +1,76 @@
+web ready; native loop voters; parent idle
+
+PAGE ERRORS: []
+dsh web: http://127.0.0.1:40411/?token=REDACTED
+
+新会话
+插件
+自动化任务
+更多
+工作区
+未分组
+3 个子智能体运行中
+完成 UI_NOTICE_LOOP 验收上下文 1
+刚刚
+更多
+完成 UI_NOTICE_LOOP 验收上下文 1
+标准模式
+3 个子智能体
+loop · 第 1 轮 · 独立验证中
+对话
+轨迹
+完成 UI_NOTICE_LOOP
+验收上下文 1：检查长 Chat 中的固定状态入口。
+验收上下文 2：检查长 Chat 中的固定状态入口。
+验收上下文 3：检查长 Chat 中的固定状态入口。
+验收上下文 4：检查长 Chat 中的固定状态入口。
+验收上下文 5：检查长 Chat 中的固定状态入口。
+验收上下文 6：检查长 Chat 中的固定状态入口。
+验收上下文 7：检查长 Chat 中的固定状态入口。
+验收上下文 8：检查长 Chat 中的固定状态入口。
+验收上下文 9：检查长 Chat 中的固定状态入口。
+验收上下文 10：检查长 Chat 中的固定状态入口。
+验收上下文 11：检查长 Chat 中的固定状态入口。
+验收上下文 12：检查长 Chat 中的固定状态入口。
+验收上下文 13：检查长 Chat 中的固定状态入口。
+验收上下文 14：检查长 Chat 中的固定状态入口。
+验收上下文 15：检查长 Chat 中的固定状态入口。
+验收上下文 16：检查长 Chat 中的固定状态入口。
+验收上下文 17：检查长 Chat 中的固定状态入口。
+验收上下文 18：检查长 Chat 中的固定状态入口。
+验收上下文 19：检查长 Chat 中的固定状态入口。
+验收上下文 20：检查长 Chat 中的固定状态入口。
+验收上下文 21：检查长 Chat 中的固定状态入口。
+验收上下文 22：检查长 Chat 中的固定状态入口。
+验收上下文 23：检查长 Chat 中的固定状态入口。
+验收上下文 24：检查长 Chat 中的固定状态入口。
+验收上下文 25：检查长 Chat 中的固定状态入口。
+验收上下文 26：检查长 Chat 中的固定状态入口。
+验收上下文 27：检查长 Chat 中的固定状态入口。
+验收上下文 28：检查长 Chat 中的固定状态入口。
+验收上下文 29：检查长 Chat 中的固定状态入口。
+验收上下文 30：检查长 Chat 中的固定状态入口。
+验收上下文 31：检查长 Chat 中的固定状态入口。
+验收上下文 32：检查长 Chat 中的固定状态入口。
+验收上下文 33：检查长 Chat 中的固定状态入口。
+验收上下文 34：检查长 Chat 中的固定状态入口。
+验收上下文 35：检查长 Chat 中的固定状态入口。
+验收上下文 36：检查长 Chat 中的固定状态入口。
+验收上下文 37：检查长 Chat 中的固定状态入口。
+验收上下文 38：检查长 Chat 中的固定
+node:internal/modules/run_main:123
+    triggerUncaughtException(
+    ^
+
+AssertionError [ERR_ASSERTION]: forced-clip: clipped out of view by [{"rect":{"left":0,"top":0,"right":1440,"bottom":0,"width":1440,"height":0},"overflowX":"hidden","overflowY":"hidden","tag":"DIV","className":""}] (popover={"left":740.015625,"top":47,"right":1120.015625,"bottom":515,"width":380,"height":468})
+    at assertPopoverVisible (file:///home/agent/workspace/scripts/ui-status-web.mjs:295:5)
+    at async file:///home/agent/workspace/scripts/ui-status-web.mjs:443:5 {
+  generatedMessage: false,
+  code: 'ERR_ASSERTION',
+  actual: false,
+  expected: true,
+  operator: '==',
+  diff: 'simple'
+}
+
+Node.js v22.23.4
