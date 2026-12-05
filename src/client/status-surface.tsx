@@ -58,20 +58,91 @@ export const votes = { pending: "等待验证", running: "验证中", passed: "�
 export const checks: Record<string, string> = { passed: "已通过", failed: "未通过", infra: "验证未跑成", pending: "待验证", skipped: "已跳过" };
 export const terminalStages: ReadonlySet<WorkflowStage> = new Set(["done", "cancelled", "failed"]);
 
+export interface StatusSize {
+  width: number;
+  height: number;
+}
+
+const clamp = (value: number, min: number, max: number): number => Math.min(Math.max(value, min), max);
+
 /**
  * Portal surfaces are viewport-anchored: align with the trigger's left edge, sit 8px below,
- * clamp inside a 16px viewport margin, and never exceed the room left below the trigger.
- * Pure so the headless seam can pin the geometry without a browser layout.
+ * then clamp inside a 16px viewport margin on every side. Passing the popover's measured size
+ * (the production path) keeps the whole box on screen even when the trigger sits near the right
+ * or bottom edge; the measured size also makes height changes (recent activity, live votes)
+ * recompute a still-valid top. Omitting the size keeps the pre-measurement estimate, which only
+ * widens to the available room below the trigger. Pure, so the headless seam can pin the
+ * geometry without a browser layout.
+ *
+ * The measured height is expected to be the intrinsic content height (the portal class lifts the
+ * legacy 480px CSS cap): the same clamped height used for `top` is returned as `maxHeight`, so the
+ * first visible frame is already inside the bottom margin instead of growing past it afterwards.
  */
-export function placeStatusPopover(anchor: StatusAnchor, viewport: StatusViewport): StatusPlacement {
-  const width = Math.max(0, Math.min(STATUS_MAX_WIDTH, viewport.width - STATUS_VIEWPORT_MARGIN * 2));
-  const left = Math.min(
-    Math.max(anchor.left, STATUS_VIEWPORT_MARGIN),
+export function placeStatusPopover(
+  anchor: StatusAnchor,
+  viewport: StatusViewport,
+  measured?: StatusSize | null,
+): StatusPlacement {
+  const availableWidth = Math.max(0, viewport.width - STATUS_VIEWPORT_MARGIN * 2);
+  const availableHeight = Math.max(0, viewport.height - STATUS_VIEWPORT_MARGIN * 2);
+  if (!measured) {
+    const width = Math.max(0, Math.min(STATUS_MAX_WIDTH, availableWidth));
+    const left = Math.min(
+      Math.max(anchor.left, STATUS_VIEWPORT_MARGIN),
+      Math.max(STATUS_VIEWPORT_MARGIN, viewport.width - STATUS_VIEWPORT_MARGIN - width),
+    );
+    const top = anchor.bottom + STATUS_TRIGGER_GAP;
+    const maxHeight = Math.max(0, Math.min(STATUS_MAX_HEIGHT, viewport.height - STATUS_VIEWPORT_MARGIN - top));
+    return { left, top, width, maxHeight };
+  }
+  const width = Math.min(measured.width, availableWidth);
+  const height = Math.min(measured.height, availableHeight);
+  const left = clamp(
+    anchor.left,
+    STATUS_VIEWPORT_MARGIN,
     Math.max(STATUS_VIEWPORT_MARGIN, viewport.width - STATUS_VIEWPORT_MARGIN - width),
   );
-  const top = anchor.bottom + STATUS_TRIGGER_GAP;
-  const maxHeight = Math.max(0, Math.min(STATUS_MAX_HEIGHT, viewport.height - STATUS_VIEWPORT_MARGIN - top));
-  return { left, top, width, maxHeight };
+  const top = clamp(
+    anchor.bottom + STATUS_TRIGGER_GAP,
+    STATUS_VIEWPORT_MARGIN,
+    Math.max(STATUS_VIEWPORT_MARGIN, viewport.height - STATUS_VIEWPORT_MARGIN - height),
+  );
+  return { left, top, width, maxHeight: availableHeight };
+}
+
+/** The minimal event target the geometry subscription needs; fakes stand in headlessly. */
+export interface StatusEventSource {
+  addEventListener(type: string, listener: () => void, options?: boolean): void;
+  removeEventListener(type: string, listener: () => void, options?: boolean): void;
+}
+/** The minimal ResizeObserver shape; the real browser class and a fake both satisfy it. */
+export interface StatusGeometryObserver {
+  observe(target: object): void;
+  disconnect(): void;
+}
+export type StatusGeometryObserverCtor = new (callback: () => void) => StatusGeometryObserver;
+
+/**
+ * Recompute the placement on every geometry input that can invalidate it: page scroll in the
+ * capture phase (so nested scrollers count too), window resize, and the popover's own size.
+ * Returns the disposer that removes all three; callers invoke it on close/unmount, and after the
+ * instance status disappears, so no listener outlives the open popover.
+ */
+export function watchStatusGeometry(
+  win: StatusEventSource,
+  surface: object,
+  onChange: () => void,
+  Observer: StatusGeometryObserverCtor | undefined = typeof ResizeObserver === "undefined" ? undefined : ResizeObserver,
+): () => void {
+  win.addEventListener("scroll", onChange, true);
+  win.addEventListener("resize", onChange);
+  const observer = Observer ? new Observer(onChange) : null;
+  observer?.observe(surface);
+  return () => {
+    win.removeEventListener("scroll", onChange, true);
+    win.removeEventListener("resize", onChange);
+    observer?.disconnect();
+  };
 }
 
 /**
@@ -85,7 +156,7 @@ export const statusCss = `
 .ralphflow-status-dot { flex: none; }
 .ralphflow-status > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .ralphflow-status-popover { position: absolute; right: 0; top: calc(100% + 8px); width: min(380px, calc(100vw - 32px)); max-height: min(480px, 100vh - 140px); z-index: 100; box-sizing: border-box; display: flex; flex-direction: column; gap: 8px; margin: 0; padding: 12px; overflow: auto; --dsw-elevation-stroke-color: var(--dsw-alias-border-l1); border: 0; border-radius: var(--dsw-radius-lg); background: var(--dsw-alias-bg-layer-2); box-shadow: var(--dsw-elevation-prominent); color: var(--dsw-alias-label-primary); font-size: var(--dsh-content-font-size-secondary); line-height: var(--dsw-font-xs-13-line-height); }
-.ralphflow-status-portal { position: fixed; right: auto; top: auto; z-index: 1100; }
+.ralphflow-status-portal { position: fixed; right: auto; top: auto; z-index: 1100; /* First layout pass measures the intrinsic height: the inline maxHeight returned by placeStatusPopover is the only height bound, so the first visible frame already matches the clamped top. */ max-height: none; }
 .ralphflow-status-popover-head { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; }
 .ralphflow-status-popover-title { min-width: 0; font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .ralphflow-status-popover-stage { flex: none; color: var(--dsw-alias-label-tertiary); white-space: nowrap; }
