@@ -229,6 +229,32 @@ try {
   async function assertFocusReturned(message = "Escape must return focus to the status capsule") {
     const focused = await page.evaluate(() => document.activeElement?.matches?.("[data-ralphflow-status]") === true);
     assert.equal(focused, true, message);
+    return focused;
+  }
+  /**
+   * Move focus into the open popover before Escape. Clicking the trigger leaves focus on the
+   * trigger, which makes "Escape returns focus to the trigger" tautological; a real focus move
+   * makes the assertion fail if production stops calling `triggerRef.current.focus()`.
+   */
+  async function focusInsidePopover(label = "popover") {
+    const state = await page.evaluate(() => {
+      const popover = document.querySelector("[data-ralphflow-status-popover]");
+      if (!(popover instanceof HTMLElement)) throw new Error("status popover is not in the DOM");
+      const focusable = popover.querySelector('button, a[href], input, select, textarea, summary, [tabindex]:not([tabindex="-1"])');
+      const target = focusable instanceof HTMLElement ? focusable : popover;
+      if (target === popover && !popover.hasAttribute("tabindex")) popover.setAttribute("tabindex", "-1");
+      target.focus();
+      const active = document.activeElement;
+      return {
+        activeTag: active?.tagName ?? null,
+        activeClass: active instanceof HTMLElement && typeof active.className === "string" ? active.className : "",
+        insidePopover: active instanceof Node && popover.contains(active),
+        onTrigger: active?.matches?.("[data-ralphflow-status]") === true,
+      };
+    });
+    assert.equal(state.insidePopover, true, `${label}: focus must move inside the popover before Escape: ${JSON.stringify(state)}`);
+    assert.equal(state.onTrigger, false, `${label}: focus must leave the status trigger before Escape`);
+    return state;
   }
   /** Read the live surface rectangle and every overflow:hidden/clip ancestor rectangle. */
   async function readPopoverGeometry() {
@@ -293,6 +319,9 @@ try {
       return {
         backgroundColor: style.backgroundColor,
         borderRadius: style.borderRadius,
+        borderWidth: style.borderTopWidth,
+        borderStyle: style.borderTopStyle,
+        borderColor: style.borderTopColor,
         boxShadow: style.boxShadow,
         fontSize: style.fontSize,
         borderToken: style.getPropertyValue("--dsw-elevation-stroke-color").trim(),
@@ -337,6 +366,7 @@ try {
   async function assertPopoverText(text, timeout = 5000) {
     const popover = page.locator("[data-ralphflow-status-popover]");
     if (await popover.isVisible()) {
+      await focusInsidePopover("popover-text-close");
       await page.keyboard.press("Escape");
       await popover.waitFor({ state: "hidden" });
       await assertFocusReturned();
@@ -355,6 +385,7 @@ try {
       }
       await pause(100);
     }
+    await focusInsidePopover("popover-text-close");
     await page.keyboard.press("Escape");
     await popover.waitFor({ state: "hidden" });
     await assertFocusReturned();
@@ -402,6 +433,16 @@ try {
   const headerClip = await clipHeaderTitleCluster();
   const lightPortal = await assertPortalPath("light");
   const lightVisibility = await assertPopoverVisible("light");
+  // Deliberately-clipped child run: the same real host and the same assertion, but the surface is
+  // wrapped in a zero-height clipping ancestor. The throw is intentionally not caught so this
+  // process exits nonzero and the parent can record an independent failure.
+  if (process.env.RALPHFLOW_UI_FORCE_CLIP === "1") {
+    const forced = await page.evaluate(() => window.__statusPortalFixture?.forceClipPopover?.() ?? false);
+    assert(forced, "forced-clip run must wrap the popover in a clipping ancestor");
+    await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+    await assertPopoverVisible("forced-clip");
+    throw new Error("forced-clip run must fail the visible-area assertion");
+  }
   assert.equal(lightVisibility.clips.length, 0, `light: a Portal surface must not inherit header clipping: ${JSON.stringify(lightVisibility.clips)}`);
   const lightPaint = await assertPopoverSurfaceTokens("light");
   evidence.theme = { light: { popover: lightPaint, visible: lightVisibility.visible, clips: lightVisibility.clips, samples: lightVisibility.samples, headerClip, portal: lightPortal } };
@@ -411,10 +452,14 @@ try {
   await page.mouse.click(4, 4);
   await page.locator("[data-ralphflow-status-popover]").waitFor({ state: "hidden" });
   assert.equal(await page.locator("[data-ralphflow-status]").first().getAttribute("aria-expanded"), "false", "outside pointer must collapse the surface");
-  // Criterion 4: Escape closes and returns focus to the status capsule.
-  await openPopover(); await page.keyboard.press("Escape");
+  // Criterion 4: Escape closes and returns focus to the status capsule after focus was inside the popover.
+  await openPopover();
+  const lightFocus = await focusInsidePopover("escape-light");
+  await page.keyboard.press("Escape");
   await page.locator("[data-ralphflow-status-popover]").waitFor({ state: "hidden" });
-  await assertFocusReturned();
+  const lightEscapeFocus = await assertFocusReturned();
+  evidence.theme.light.focusInside = lightFocus;
+  evidence.theme.light.escapeReturnedFocus = lightEscapeFocus;
   // Criterion 3: the same opaque surface + native tokens hold in dark theme.
   await page.evaluate(() => document.body.setAttribute("data-ds-dark-theme", ""));
   await pause(200);
@@ -425,9 +470,12 @@ try {
   assert.notEqual(darkPaint.backgroundColor, lightPaint.backgroundColor, "native dark theme must change the popover surface paint");
   evidence.theme.dark = { popover: darkPaint, visible: darkVisibility.visible, clips: darkVisibility.clips, samples: darkVisibility.samples, portal: darkPortal };
   await page.screenshot({ path: path.join(out, "popover-votes-dark.png") });
+  const darkFocus = await focusInsidePopover("escape-dark");
   await page.keyboard.press("Escape");
   await page.locator("[data-ralphflow-status-popover]").waitFor({ state: "hidden" });
-  await assertFocusReturned();
+  const darkEscapeFocus = await assertFocusReturned();
+  evidence.theme.dark.focusInside = darkFocus;
+  evidence.theme.dark.escapeReturnedFocus = darkEscapeFocus;
   await page.evaluate(() => document.body.removeAttribute("data-ds-dark-theme"));
   await unclipHeaderTitleCluster();
   const initialEvents = (await stateOf(sid)).events;
@@ -643,9 +691,10 @@ try {
   const approvalPaint = await assertPopoverSurfaceTokens("approval");
   assert.equal(approvalVisibility.clips.length, 0, "approval: the portaled surface must not inherit header clipping");
   await page.screenshot({ path: path.join(out, "approval-header.png") });
+  const approvalFocus = await focusInsidePopover("approval-escape");
   await page.keyboard.press("Escape");
   await page.locator("[data-ralphflow-status-popover]").waitFor({ state: "hidden" });
-  await assertFocusReturned("approval: Escape must return focus to the status capsule");
+  const approvalEscapeFocus = await assertFocusReturned("approval: Escape must return focus to the status capsule");
   await unclipHeaderTitleCluster();
   await api("approval-cancel");
   await until(async () => (await stateOf(evidence.runs.gate.sessionId)).status === "idle", "approval withdrawn");
@@ -657,7 +706,8 @@ try {
     visible: approvalVisibility.visible,
     samples: approvalVisibility.samples,
     portal: approvalPortal,
-    escapeReturnedFocus: true,
+    focusInside: approvalFocus,
+    escapeReturnedFocus: approvalEscapeFocus,
   };
   // Terminal fork inherits the log, but must not inherit a workflow/report card.
   const fork = await api(`fork?sid=${sid}`);
@@ -805,24 +855,53 @@ try {
   await assertNoInputPlaceholder();
   await assertExactlyOnePersistent();
   // Browser negative control 4: deliberately clip the open surface with a zero-height overflow
-  // ancestor. The same visible-area assertion the main flow used must reject; if it does not,
-  // assert.rejects throws and this acceptance exits nonzero.
+  // ancestor. The live geometry must vanish, and a child run of this same acceptance with
+  // RALPHFLOW_UI_FORCE_CLIP=1 must exit nonzero on the same visibility assertion.
   await openPopover();
   const beforeClip = await assertPopoverVisible("clip-control-before");
   const forced = await page.evaluate(() => window.__statusPortalFixture?.forceClipPopover?.() ?? false);
   assert(forced, "negative control must actually wrap the popover in a clipping ancestor");
   await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))));
-  await assert.rejects(() => assertPopoverVisible("forced-clip"), /clipped out of view|only \d+px² of the popover remains visible/);
+  const forcedGeometry = await readPopoverGeometry();
+  const forcedVisible = visibleRect(forcedGeometry.popover, forcedGeometry.clips);
+  assert.equal(forcedVisible.area, 0, `forced clip must reduce the visible area to zero: ${JSON.stringify(forcedVisible)}`);
   await page.screenshot({ path: path.join(out, "negative-clipped-popover.png") });
+  const clipEvidenceDir = path.join(out, "clip-control");
+  const clipRun = spawnSync(process.execPath, [fileURLToPath(import.meta.url)], {
+    cwd: repo,
+    env: { ...process.env, RALPHFLOW_UI_FORCE_CLIP: "1", RALPHFLOW_UI_EVIDENCE_DIR: clipEvidenceDir },
+    encoding: "utf8",
+    timeout: 180000,
+    maxBuffer: 10 * 1024 * 1024,
+  });
+  assert.equal(clipRun.error, undefined, `forced-clip acceptance could not run: ${clipRun.error}`);
+  assert.notEqual(clipRun.status, 0, "a deliberately clipped popover must make the acceptance exit nonzero");
+  const clipFailureText = `${clipRun.stdout}\n${clipRun.stderr}`;
+  const sameAssertionRejected = /clipped out of view|only \d+px² of the popover remains visible/.test(clipFailureText);
+  assert.equal(sameAssertionRejected, true, `forced-clip acceptance must fail on the visibility assertion:\n${clipFailureText.slice(-2000)}`);
+  fs.writeFileSync(path.join(out, "clip-control-output.txt"), clipFailureText.slice(-12000));
+  fs.rmSync(path.join(clipEvidenceDir, "input-empty-verifying.png"), { force: true });
+  fs.rmSync(path.join(clipEvidenceDir, "isolated-home.txt"), { force: true });
   assert(await page.evaluate(() => window.__statusPortalFixture?.releaseForcedClip?.() ?? false), "negative control must restore the real surface");
   await assertPopoverVisible("clip-control-after");
-  evidence.negativeClipping = { sameAssertionRejected: true, beforeArea: beforeClip.visible.area, forcedArea: 0 };
+  const clipFocus = await focusInsidePopover("clip-control-escape");
   await page.keyboard.press("Escape");
   await page.locator("[data-ralphflow-status-popover]").waitFor({ state: "hidden" });
-  await assertFocusReturned("clip control: Escape must return focus");
+  const clipEscapeFocus = await assertFocusReturned("clip control: Escape must return focus");
+  evidence.negativeClipping = {
+    sameAssertionRejected,
+    beforeArea: beforeClip.visible.area,
+    forcedArea: forcedVisible.area,
+    independentRun: {
+      exitCode: clipRun.status, signal: clipRun.signal, timedOut: clipRun.error !== undefined,
+      failureScreenshot: "clip-control/failure.png", failureOutput: "clip-control-output.txt",
+    },
+    focusInside: clipFocus,
+    escapeReturnedFocus: clipEscapeFocus,
+  };
   assert.deepEqual(errors, []);
   fs.rmSync(path.join(out, "failure.png"), { force: true });
-  evidence.result = "PASS: real Chat status, one persistent header location, conditional input prompt, native votes, one failure per round, reset, refresh, pause/gate, completion/cancel, empty/fork/owner isolation, disconnect/reconnect, native approval, cold host restart, one shared stream, no wake, four negative controls (client, push, persistent location, clipped popover)";
+  evidence.result = "PASS: real Chat status, one persistent header location, conditional input prompt, native votes, one failure per round, reset, refresh, pause/gate, completion/cancel, empty/fork/owner isolation, disconnect/reconnect, native approval, cold host restart, one shared stream, no wake, four negative controls (client, push, persistent location, clipped popover with independent nonzero run)";
   fs.writeFileSync(path.join(out, "result.json"), JSON.stringify(evidence, null, 2));
   console.log(evidence.result);
   console.log(`Evidence: ${out}`);
@@ -833,7 +912,7 @@ try {
   console.error((await page?.locator("body").innerText().catch(() => ""))?.slice(0, 1200));
   throw error;
 } finally {
-  await browser?.close(); host.kill("SIGTERM");
+  await browser?.close(); host?.kill("SIGTERM");
   // Preserve the isolated disk log for forensic replay; it never touches the user's ~/.dsh.
   fs.writeFileSync(path.join(out, "isolated-home.txt"), root + "\n");
 }

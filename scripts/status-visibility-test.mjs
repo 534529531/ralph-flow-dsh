@@ -18,6 +18,7 @@ import {
   isClippingOverflow,
   isOpaqueColor,
   samplePoints,
+  shadowHasTokenStroke,
   themeTokenFailures,
   visibleRect,
 } from "./helpers/status-visibility.mjs";
@@ -95,8 +96,11 @@ console.log("E 不透明表面");
 console.log("F 主题 token 约束");
 {
   const valid = {
-    backgroundColor: "rgb(250, 250, 250)", borderRadius: "12px", borderToken: "rgb(220, 220, 220)",
-    fontSize: "13px", fontToken: "13px", shadowToken: "0 8px 30px rgba(0,0,0,.12)", boxShadow: "0 8px 30px rgba(0,0,0,.12)",
+    backgroundColor: "rgb(250, 250, 250)", borderRadius: "12px",
+    borderWidth: "0px", borderStyle: "none", borderColor: "rgba(0, 0, 0, 0)",
+    borderToken: "#0000000a",
+    fontSize: "13px", fontToken: "13px", shadowToken: "0 8px 30px rgba(0,0,0,.12)",
+    boxShadow: "rgba(0, 0, 0, 0.04) 0px 0px 0px 0.5px, rgba(0, 0, 0, 0.04) 0px 3px 8px 0px",
   };
   check("完整主题 token → 无失败项", themeTokenFailures(valid).length === 0, JSON.stringify(themeTokenFailures(valid)));
   check("透明表面被拒绝", themeTokenFailures({ ...valid, backgroundColor: "rgba(0,0,0,.2)" }).some((why) => why.includes("not opaque")));
@@ -106,6 +110,25 @@ console.log("F 主题 token 约束");
   check("box-shadow 为 none 被拒绝", themeTokenFailures({ ...valid, boxShadow: "none" }).some((why) => why.includes("box-shadow")));
   check("缺字号 token 被拒绝", themeTokenFailures({ ...valid, fontSize: "0px" }).some((why) => why.includes("font-size")));
   check("深色主题同构：实色深表面通过", themeTokenFailures({ ...valid, backgroundColor: "rgb(32, 32, 32)" }).length === 0);
+}
+
+console.log("G 边框必须由真实描边证明，而非 token 非空");
+{
+  const token = "#0000000a";
+  const ring = "rgba(0, 0, 0, 0.04) 0px 0px 0px 0.5px, rgba(0, 0, 0, 0.04) 0px 3px 8px 0px";
+  const base = {
+    backgroundColor: "rgb(250, 250, 250)", borderRadius: "12px",
+    borderWidth: "0px", borderStyle: "none", borderColor: "rgba(0, 0, 0, 0)",
+    borderToken: token, fontSize: "13px", fontToken: "13px",
+    shadowToken: "0 8px 30px rgba(0,0,0,.12)", boxShadow: ring,
+  };
+  check("0.5px 阴影描边由 token 上色 → 边框成立", themeTokenFailures(base).length === 0, JSON.stringify(themeTokenFailures(base)));
+  check("shadowHasTokenStroke 识别 token 描边", shadowHasTokenStroke(ring, token));
+  check("只有 token、没有边框也没有描边 → 拒绝", themeTokenFailures({ ...base, boxShadow: "rgba(0, 0, 0, 0.04) 0px 3px 8px 0px" }).some((why) => why.includes("not painted")));
+  check("描边颜色不来自 token → 拒绝", themeTokenFailures({ ...base, boxShadow: "rgba(255, 0, 0, 0.04) 0px 0px 0px 0.5px" }).some((why) => why.includes("not painted")));
+  check("真实 1px 边框使用 token 颜色 → 边框成立", themeTokenFailures({ ...base, borderWidth: "1px", borderStyle: "solid", borderColor: "rgba(0, 0, 0, 0.04)", boxShadow: "rgba(0, 0, 0, 0.04) 0px 3px 8px 0px" }).length === 0);
+  check("真实边框颜色不是 token → 拒绝", themeTokenFailures({ ...base, borderWidth: "1px", borderStyle: "solid", borderColor: "rgb(255, 0, 0)", boxShadow: "rgba(0, 0, 0, 0.04) 0px 3px 8px 0px" }).some((why) => why.includes("not painted")));
+  check("盒阴影解析不误切 rgba 内部逗号", shadowHasTokenStroke("rgba(10, 20, 30, 0.5) 0px 0px 0px 0.5px, rgb(1,2,3) 1px 1px 2px 0px", "rgba(10, 20, 30, 0.5)"));
 }
 
 console.log(`\n${passed} passed, ${failed} failed`);
