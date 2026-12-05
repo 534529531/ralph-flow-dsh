@@ -6,7 +6,7 @@ import type {} from "@deepseek-ai/dsh-client-ui-conversation/client";
 import { statusRemote, type PauseResult, type WorkflowStage } from "../status-contract.js";
 import { createStatusSource, type ClientStatus } from "./status-source.js";
 import {
-  placeStatusPopover, StatusControlView, statusCss, statusPortalOf, watchStatusGeometry,
+  placeStatusPopover, StatusControlView, statusCss, statusPortalOf, useStatusOutsideDismiss, watchStatusGeometry,
   type DocumentPortalHook, type StatusPlacement,
 } from "./status-surface.js";
 
@@ -51,11 +51,12 @@ function WorkflowStatusControl({ useWorkflowStatus, useDocumentPortal }: Props) 
   const portalEnabled = Portal !== null;
   const statusId = status?.id ?? null;
   // A portaled surface sits outside the trigger root; count it as inside for outside-dismiss.
-  useDismissOnOutsidePointer(root, opened, setOpened, surface);
+  // Registration drops on close or when the instance status disappears, so no listener remains.
+  const dismiss = useStatusOutsideDismiss(useDismissOnOutsidePointer, root, opened, statusId, surface, setOpened);
   useLayoutEffect(() => {
     // No instance → no popover: drop every geometry listener instead of keeping them alive.
     if (!statusId) { setOpened(false); setPlacement(null); return; }
-    if (!opened || !portalEnabled) { setPlacement(null); return; }
+    if (!dismiss.open || !portalEnabled) { setPlacement(null); return; }
     const triggerNode = trigger.current;
     const surfaceNode = surface.current;
     if (!triggerNode || !surfaceNode) return;
@@ -77,10 +78,10 @@ function WorkflowStatusControl({ useWorkflowStatus, useDocumentPortal }: Props) 
       window, surfaceNode, measure,
       typeof ResizeObserver === "undefined" ? undefined : ResizeObserver,
     );
-  }, [opened, portalEnabled, statusId]);
+  }, [dismiss.open, portalEnabled, statusId]);
   if (!status) return null;
-  // Both host modes close through the same path: toggle state plus focus back on the trigger.
-  const close = () => { setOpened(false); trigger.current?.focus(); };
+  // The pure view owns Escape close + focus return; both host modes pass through the same path.
+  const close = () => setOpened(false);
   return <StatusControlView id={id} status={status} connection={connection} error={error}
     opened={opened} Portal={Portal} placement={placement} dot={<StatusDot stage={status.stage} />}
     rootRef={root} triggerRef={trigger} surfaceRef={surface}

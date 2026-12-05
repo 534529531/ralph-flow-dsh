@@ -145,6 +145,71 @@ export function watchStatusGeometry(
   };
 }
 
+/** The keyboard event shape both host modes hand to the one close path. */
+export interface StatusEscapeEvent {
+  key: string;
+  preventDefault(): void;
+}
+
+/**
+ * Close the popover on Escape from either keyboard seam: the Portal's document-level listener
+ * (new host) or the inline button container (old host). One implementation keeps the
+ * prevent-default and focus-return semantics identical in both host modes.
+ * Returns whether this event was an Escape, so callers can keep the seam observable in tests.
+ */
+export function closeStatusOnEscape(event: StatusEscapeEvent, close: () => void): boolean {
+  if (event.key !== "Escape") return false;
+  event.preventDefault();
+  close();
+  return true;
+}
+
+/** The host outside-pointer hook's inputs, derived from the public open + instance-state contract. */
+export interface StatusDismissRegistration {
+  /** Host hook's `open`: listeners exist only while an open popover has a live instance. */
+  open: boolean;
+  /** Host hook's `portal`: the popover root, so clicks inside it are never outside clicks. */
+  surface: RefObject<HTMLDivElement> | undefined;
+}
+
+/**
+ * Do not keep the document-level outside-pointer listener after the popover closes or the
+ * instance status disappears; always pass the popover root so inside clicks stay inside.
+ */
+export function statusDismissRegistration(
+  opened: boolean,
+  statusId: string | null,
+  surface: RefObject<HTMLDivElement> | undefined,
+): StatusDismissRegistration {
+  return { open: opened && statusId !== null, surface };
+}
+
+/** The host outside-pointer hook's shape; injected so the headless seam can stand in for the DOM. */
+export type StatusOutsidePointerHook = (
+  root: RefObject<HTMLElement | null>,
+  open: boolean,
+  setOpen: (open: boolean) => void,
+  portal?: RefObject<HTMLElement | null>,
+) => void;
+
+/**
+ * Wire the host's outside-pointer hook from the open + instance-state contract. The slot
+ * component passes the real host hook; the headless seam passes a controlled fake, so a
+ * pointerdown inside or outside the popover is observable without a browser.
+ */
+export function useStatusOutsideDismiss(
+  hook: StatusOutsidePointerHook,
+  root: RefObject<HTMLElement | null>,
+  opened: boolean,
+  statusId: string | null,
+  surface: RefObject<HTMLDivElement> | undefined,
+  setOpened: (open: boolean) => void,
+): StatusDismissRegistration {
+  const dismiss = statusDismissRegistration(opened, statusId, surface);
+  hook(root, dismiss.open, setOpened, dismiss.surface);
+  return dismiss;
+}
+
 /**
  * Colors, radii, shadows, and typography use installed dsh theme tokens.
  * Geometry follows the native jobs trigger and goal dock. The opaque layer token
@@ -249,11 +314,10 @@ export function StatusControlView({
   const text = status.kind === "graph"
     ? `${status.graph?.phase ?? label}${status.graph?.counts ? ` · ${status.graph.counts.completed}/${status.graph.counts.total}` : ""}`
     : terminal ? `${label} · 报告` : `${status.step} · ${status.stage === "paused" ? `返工 ${status.failures} 次` : `第 ${status.failures + 1} 轮`} · ${label}`;
-  return <div ref={rootRef} style={{ position: "relative" }} onKeyDown={Portal ? undefined : (event) => {
-    if (event.key !== "Escape") return;
-    event.preventDefault();
-    onClose();
-  }}>
+  // The trigger lives in this tree, so this is the one place that owns focus return.
+  const close = () => { onClose(); triggerRef?.current?.focus(); };
+  const onEscape = (event: StatusEscapeEvent) => { closeStatusOnEscape(event, close); };
+  return <div ref={rootRef} style={{ position: "relative" }} onKeyDown={Portal || !opened ? undefined : onEscape}>
     <button ref={triggerRef} type="button" className="ralphflow-status" data-ralphflow-status={status.id} data-stage={status.stage} data-connection={connection}
       aria-expanded={opened} aria-controls={opened ? id : undefined} aria-label="查看工作流状态" onClick={onToggle}
       title={`${status.workflow} · ${status.kind === "graph" ? (status.graph?.current?.name ?? status.graph?.phase ?? "Graph") : status.step} · ${label}`}>
@@ -262,7 +326,7 @@ export function StatusControlView({
     </button>
     {opened ? <StatusSurface id={id} status={status} connection={connection} error={error} Portal={Portal}
       placement={placement} rootRef={surfaceRef}
-      onKeyDown={(event) => { if (event.key !== "Escape") return; event.preventDefault(); onClose(); }} /> : null}
+      onKeyDown={onEscape} /> : null}
   </div>;
 }
 
