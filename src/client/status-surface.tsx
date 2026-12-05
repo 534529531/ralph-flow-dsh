@@ -198,6 +198,25 @@ export interface StatusSurfaceProps {
   onKeyDown?: (event: KeyboardEvent) => void;
 }
 
+/** Props of the pure status capsule view; the host slot supplies the resolved Portal (or null). */
+export interface StatusControlViewProps {
+  id: string;
+  status: WorkflowStatus;
+  connection: "connecting" | "live" | "offline";
+  error: string | null;
+  opened: boolean;
+  /** Resolved from the optional slot hook: a component on new hosts, null on old hosts. */
+  Portal?: DocumentPortalComponent | null;
+  placement?: StatusPlacement | null;
+  /** Host-rendered status dot, injected so this module stays importable without host primitives. */
+  dot?: ReactNode;
+  rootRef?: RefObject<HTMLDivElement>;
+  triggerRef?: RefObject<HTMLButtonElement>;
+  surfaceRef?: RefObject<HTMLDivElement>;
+  onToggle: () => void;
+  onClose: () => void;
+}
+
 /**
  * The read-only status surface (also the headless test seam): one popover element that either
  * stays inline inside the header action root or is handed to the host Portal. No controls.
@@ -214,6 +233,37 @@ export function StatusSurface({ id, status, connection, error, Portal, placement
   />;
   if (!Portal) return popover;
   return <Portal onKeyDown={onKeyDown}>{popover}</Portal>;
+}
+
+/**
+ * The pure status capsule tree: trigger button plus its popover in one button container.
+ * The host slot resolves the optional Portal first; passing null (old host, no
+ * `useDocumentPortal`) keeps the popover inline inside this container and routes Escape
+ * through the same `onClose`, while a Portal host gets the document-level keyboard listener.
+ */
+export function StatusControlView({
+  id, status, connection, error, opened, Portal, placement, dot, rootRef, triggerRef, surfaceRef, onToggle, onClose,
+}: StatusControlViewProps): ReactElement {
+  const terminal = terminalStages.has(status.stage);
+  const label = labels[status.stage];
+  const text = status.kind === "graph"
+    ? `${status.graph?.phase ?? label}${status.graph?.counts ? ` · ${status.graph.counts.completed}/${status.graph.counts.total}` : ""}${connection === "live" ? "" : " · 同步中"}`
+    : terminal ? `${label} · 报告` : `${status.step} · ${status.stage === "paused" ? `返工 ${status.failures} 次` : `第 ${status.failures + 1} 轮`} · ${label}`;
+  return <div ref={rootRef} style={{ position: "relative" }} onKeyDown={Portal ? undefined : (event) => {
+    if (event.key !== "Escape") return;
+    event.preventDefault();
+    onClose();
+  }}>
+    <button ref={triggerRef} type="button" className="ralphflow-status" data-ralphflow-status={status.id} data-stage={status.stage} data-connection={connection}
+      aria-expanded={opened} aria-controls={opened ? id : undefined} aria-label="查看工作流状态" onClick={onToggle}
+      title={`${status.workflow} · ${status.kind === "graph" ? (status.graph?.current?.name ?? status.graph?.phase ?? "Graph") : status.step} · ${label}`}>
+      {dot}
+      <span>{text}{connection === "live" ? "" : " · 同步中"}</span>
+    </button>
+    {opened ? <StatusSurface id={id} status={status} connection={connection} error={error} Portal={Portal}
+      placement={placement} rootRef={surfaceRef}
+      onKeyDown={(event) => { if (event.key !== "Escape") return; event.preventDefault(); onClose(); }} /> : null}
+  </div>;
 }
 
 function StatusPopover({ id, status, connection, error, portal, placement, rootRef }: {

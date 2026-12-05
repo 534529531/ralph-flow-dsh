@@ -6,7 +6,7 @@ import type {} from "@deepseek-ai/dsh-client-ui-conversation/client";
 import { statusRemote, type PauseResult, type WorkflowStage } from "../status-contract.js";
 import { createStatusSource, type ClientStatus } from "./status-source.js";
 import {
-  labels, placeStatusPopover, StatusSurface, statusCss, statusPortalOf, terminalStages, watchStatusGeometry,
+  placeStatusPopover, StatusControlView, statusCss, statusPortalOf, watchStatusGeometry,
   type DocumentPortalHook, type StatusPlacement,
 } from "./status-surface.js";
 
@@ -79,21 +79,12 @@ function WorkflowStatusControl({ useWorkflowStatus, useDocumentPortal }: Props) 
     );
   }, [opened, portalEnabled, statusId]);
   if (!status) return null;
-  const terminal = terminalStages.has(status.stage);
-  const label = labels[status.stage];
-  return <div ref={root} style={{ position: "relative" }} onKeyDown={(e) => { if (e.key === "Escape") { setOpened(false); trigger.current?.focus(); } }}>
-    <button ref={trigger} type="button" className="ralphflow-status" data-ralphflow-status={status.id} data-stage={status.stage} data-connection={connection}
-      aria-expanded={opened} aria-controls={opened ? id : undefined} aria-label="查看工作流状态" onClick={() => setOpened((v) => !v)}
-      title={`${status.workflow} · ${status.kind === "graph" ? (status.graph?.current?.name ?? status.graph?.phase ?? "Graph") : status.step} · ${label}`}>
-      <StatusDot stage={status.stage} />
-      <span>{status.kind === "graph"
-        ? `${status.graph?.phase ?? label}${status.graph?.counts ? ` · ${status.graph.counts.completed}/${status.graph.counts.total}` : ""}${connection === "live" ? "" : " · 同步中"}`
-        : terminal ? `${label} · 报告` : `${status.step} · ${status.stage === "paused" ? `返工 ${status.failures} 次` : `第 ${status.failures + 1} 轮`} · ${label}`}{connection === "live" ? "" : " · 同步中"}</span>
-    </button>
-    {opened ? <StatusSurface id={id} status={status} connection={connection} error={error} Portal={Portal}
-      placement={placement} rootRef={surface}
-      onKeyDown={(event) => { if (event.key !== "Escape") return; event.preventDefault(); setOpened(false); trigger.current?.focus(); }} /> : null}
-  </div>;
+  // Both host modes close through the same path: toggle state plus focus back on the trigger.
+  const close = () => { setOpened(false); trigger.current?.focus(); };
+  return <StatusControlView id={id} status={status} connection={connection} error={error}
+    opened={opened} Portal={Portal} placement={placement} dot={<StatusDot stage={status.stage} />}
+    rootRef={root} triggerRef={trigger} surfaceRef={surface}
+    onToggle={() => setOpened((v) => !v)} onClose={close} />;
 }
 
 /** Input-area prompt: present while the user must act, or while a Graph node is in flight. */
