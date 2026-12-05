@@ -255,7 +255,16 @@ export function createGraphEngine(options: GraphEngineOptions) {
       if (!fs.existsSync(source)) return null;
       fs.mkdirSync(reportsDir, { recursive: true });
       const target = archivedLogOf(instId);
-      fs.copyFileSync(source, target);
+      // 与 Flow 同一条归档规则：轮转保留份 `.N` → 当前文件按时间序拼成完整事件流。
+      // 只拷当前文件会让轮转前的 `verifier_progress` 在归档后消失。
+      const chunks: string[] = [];
+      for (let index = MAX_LOG_ROTATIONS; index >= 1; index--) {
+        const rotated = `${source}.${index}`;
+        if (!fs.existsSync(rotated)) continue;
+        chunks.push(fs.readFileSync(rotated, "utf-8"));
+      }
+      chunks.push(fs.readFileSync(source, "utf-8"));
+      fs.writeFileSync(target, chunks.join(""), "utf-8");
       return target;
     } catch (error) {
       log("warn", "execution_log_archive_failed", { instId, error: msg(error) });
