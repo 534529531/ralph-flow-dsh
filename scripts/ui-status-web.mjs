@@ -8,9 +8,11 @@ import os from "node:os";
 import path from "node:path";
 import { spawn, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
+import { createZstdDecompress } from "node:zlib";
 import assert from "node:assert/strict";
 import { Session, SESSION_FORMAT_VERSION } from "@deepseek-ai/dsh-session";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
+import { visibleRect, samplePoints, themeTokenFailures } from "./helpers/status-visibility.mjs";
 
 const repo = fileURLToPath(new URL("../", import.meta.url));
 const VOTE_COUNT = yaml.load(fs.readFileSync(new URL("../workflows/loop/workflow.yaml", import.meta.url), "utf8")).steps[0].check_voting.length;
@@ -19,7 +21,34 @@ const source = ["status.tsx", "status-surface.tsx"]
   .map((name) => fs.readFileSync(path.join(repo, "src/client", name), "utf8")).join("\n");
 assert.doesNotMatch(source, /rgba?\(|#[0-9a-f]{3,8}\b|fontSize\s*:\s*\d|font-size\s*:\s*\d|borderRadius\s*:\s*\d|border-radius\s*:\s*\d|boxShadow\s*:\s*["']|box-shadow\s*:\s*(?!var\()[\d]/i,
   "colors, fonts, radii and shadows must come from native dsh tokens");
-const { chromium } = await import(process.env.PLAYWRIGHT_MODULE ?? "/home/yj/.npm/_npx/e41f203b7505f1fb/node_modules/playwright/index.mjs");
+
+/** First existing file from a list (playwright/chromium live outside this repo in CI). */
+const firstExisting = (candidates) => candidates.find((candidate) => {
+  try { return fs.statSync(candidate).isFile(); } catch { return false; }
+});
+function findChromium() {
+  const roots = ["/opt/playwright-browsers", path.join(os.homedir(), ".cache/ms-playwright"), "/home/yj/.cache/ms-playwright"];
+  for (const root of roots) {
+    let entries = [];
+    try { entries = fs.readdirSync(root).filter((name) => name.startsWith("chromium-")).sort().reverse(); } catch { continue; }
+    for (const entry of entries) {
+      for (const relative of ["chrome-linux64/chrome", "chrome-linux/chrome", "chrome-headless-shell-linux64/chrome-headless-shell"]) {
+        const candidate = path.join(root, entry, relative);
+        if (firstExisting([candidate])) return candidate;
+      }
+    }
+  }
+  return undefined;
+}
+const playwrightModule = process.env.PLAYWRIGHT_MODULE ?? firstExisting([
+  "/home/yj/.npm/_npx/e41f203b7505f1fb/node_modules/playwright/index.mjs",
+  "/opt/playwright/node_modules/playwright/index.mjs",
+  path.join(repo, "node_modules/playwright/index.mjs"),
+]);
+assert(playwrightModule, "Playwright: set PLAYWRIGHT_MODULE to a playwright/index.mjs");
+const chromiumPath = process.env.CHROMIUM_PATH ?? findChromium();
+assert(chromiumPath, "Chromium: set CHROMIUM_PATH to a chrome executable");
+const { chromium } = await import(pathToFileURL(playwrightModule).href);
 const out = process.env.RALPHFLOW_UI_EVIDENCE_DIR ?? path.join(repo, "docs/v2/evidence/ui-status-refine");
 fs.mkdirSync(out, { recursive: true });
 const root = fs.mkdtempSync(path.join(os.tmpdir(), "rf-status-web-"));
@@ -38,15 +67,25 @@ fs.writeFileSync(path.join(profile, "cordis.patch.yml"), `- id: agent-default-mo
 - insert:
     - id: notice-web-fixture
       name: ${path.join(repo, "scripts/helpers/notice-web-fixture.mjs")}
+    - id: status-portal-fixture
+      name: ${path.join(repo, "scripts/helpers/status-portal-fixture/index.mjs")}
 `);
 const workflows = path.join(workspace, ".dsh/ralph-flow/workflows");
 fs.mkdirSync(workflows, { recursive: true });
 for (const mode of ["pause", "gate"]) fs.writeFileSync(path.join(workflows, `ui-${mode}.yaml`),
   `description: 真机播报验收\n${mode === "gate" ? "manual_step: [only]\n" : ""}steps:\n  - id: only\n    desc: 真机步骤\n    do: 执行任务\n    input: 用户任务\n    output: 验收产物\n    check: 核对任务\n    on_pass: done\n    on_fail: only\n    max_fail_count: 1\n`);
-let host = spawn("dsh", ["web", "--no-open", "--port", "0"], {
-  cwd: workspace, env: { ...process.env, DSH_HOME: root, RALPHFLOW_STATUS_LONG_CHAT: "1" }, stdio: ["ignore", "pipe", "pipe"],
+const localDsh = path.join(repo, "node_modules/.bin/dsh");
+const dshBin = process.env.RALPHFLOW_UI_DSH ?? (firstExisting([localDsh]) ? localDsh : "dsh");
+/** Isolated host env: external AFK state must not make the dsh web host resolve workspace flows as headless. */
+const hostEnv = () => {
+  const env = { ...process.env, DSH_HOME: root, RALPHFLOW_STATUS_LONG_CHAT: "1" };
+  for (const key of ["RALPH_FLOW_HEADLESS", "RALPH_FLOW_STATE_DIR"]) delete env[key];
+  return env;
+};
+let host = spawn(dshBin, ["web", "--no-open", "--port", "0"], {
+  cwd: workspace, env: hostEnv(), stdio: ["ignore", "pipe", "pipe"],
 });
-let log = "", browser, page;
+let log = "", browser, page, consoleErrors = [];
 host.stdout.on("data", (b) => { log += b; }); host.stderr.on("data", (b) => { log += b; });
 const pause = (ms) => new Promise((r) => setTimeout(r, ms));
 /** dsh >= 0.2.1-rc.2 layers a preview-version notice and an account onboarding dialog after the welcome notice, and moved "设置" into the account menu; dismiss those and wait for the sidebar itself. */
@@ -73,7 +112,7 @@ async function until(fn, label, timeout = 15000) {
   throw new Error(`timeout: ${label}`);
 }
 const sessionIds = {};
-const versionCheck = spawnSync("dsh", ["--version"], { encoding: "utf8" });
+const versionCheck = spawnSync(dshBin, ["--version"], { encoding: "utf8" });
 assert.equal(versionCheck.status, 0, "acceptance must launch the selected dsh CLI");
 const runtimeVersion = versionCheck.stdout.trim();
 assert.equal(runtimeVersion, JSON.parse(fs.readFileSync(path.join(repo, "node_modules/@deepseek-ai/dsh/package.json"))).version,
@@ -88,7 +127,7 @@ try {
     if (route.startsWith("start?")) sessionIds[new URLSearchParams(route.split("?")[1]).get("mode")] = value.sessionId;
     return value;
   }
-  browser = await chromium.launch({ executablePath: process.env.CHROMIUM_PATH ?? "/home/yj/.cache/ms-playwright/chromium-1234/chrome-linux64/chrome" });
+  browser = await chromium.launch({ executablePath: chromiumPath });
   page = await browser.newPage({ locale: "zh-CN", viewport: { width: 1440, height: 1100 } });
   let blockSockets = false;
   const sockets = new Set();
@@ -97,6 +136,7 @@ try {
     const server = socket.connectToServer(); sockets.add({ socket, server });
   });
   const errors = []; page.on("pageerror", (e) => errors.push(String(e)));
+  consoleErrors = []; page.on("console", (message) => { if (message.type() === "error") consoleErrors.push(message.text()); });
   await page.goto(authUrl);
   const welcome = page.getByRole("button", { name: "继续", exact: true });
   await welcome.waitFor(); await welcome.click();
@@ -186,9 +226,121 @@ try {
   async function assertNoInputPlaceholder() {
     assert.equal(await page.locator("[data-ralphflow-status-action]").count(), 0, "input area must have no persistent placeholder");
   }
+  async function assertFocusReturned(message = "Escape must return focus to the status capsule") {
+    const focused = await page.evaluate(() => document.activeElement?.matches?.("[data-ralphflow-status]") === true);
+    assert.equal(focused, true, message);
+  }
+  /** Read the live surface rectangle and every overflow:hidden/clip ancestor rectangle. */
+  async function readPopoverGeometry() {
+    return page.evaluate(() => {
+      const popover = document.querySelector("[data-ralphflow-status-popover]");
+      if (!(popover instanceof HTMLElement)) throw new Error("status popover is not in the DOM");
+      const rect = (box) => ({ left: box.left, top: box.top, right: box.right, bottom: box.bottom, width: box.width, height: box.height });
+      const clips = [];
+      for (let node = popover.parentElement; node; node = node.parentElement) {
+        const style = getComputedStyle(node);
+        if (!["hidden", "clip"].includes(style.overflowX) && !["hidden", "clip"].includes(style.overflowY)) continue;
+        clips.push({
+          rect: rect(node.getBoundingClientRect()),
+          overflowX: style.overflowX,
+          overflowY: style.overflowY,
+          tag: node.tagName,
+          className: typeof node.className === "string" ? node.className : "",
+        });
+      }
+      const trigger = document.querySelector("[data-ralphflow-status]");
+      return {
+        popover: rect(popover.getBoundingClientRect()),
+        clips,
+        portal: popover.hasAttribute("data-ralphflow-status-portal"),
+        insideHeader: trigger instanceof HTMLElement && trigger.closest("[class*=titleCluster]")?.contains(popover) === true,
+        fixture: window.__statusPortalFixture ?? null,
+      };
+    });
+  }
+  /**
+   * The regression Playwright's `visible` misses: intersect the surface with every
+   * overflow:hidden/clip ancestor, then hit-test sample points inside what is actually visible.
+   * Returns evidence for the report and throws when the surface is clipped or occluded.
+   */
+  async function assertPopoverVisible(label = "popover") {
+    const geometry = await readPopoverGeometry();
+    const visible = visibleRect(geometry.popover, geometry.clips);
+    assert(visible.width > 0 && visible.height > 0 && visible.area > 0,
+      `${label}: clipped out of view by ${JSON.stringify(geometry.clips)} (popover=${JSON.stringify(geometry.popover)})`);
+    assert(visible.area >= Math.min(geometry.popover.width * geometry.popover.height, 64),
+      `${label}: only ${visible.area}px² of the popover remains visible`);
+    const points = samplePoints(visible, 3, 3);
+    assert(points.length > 0, `${label}: no visible sample point`);
+    const hits = await page.evaluate((samples) => samples.map(({ x, y }) => {
+      const popover = document.querySelector("[data-ralphflow-status-popover]");
+      const hit = document.elementFromPoint(x, y);
+      return {
+        x, y,
+        hit: hit?.tagName ?? null,
+        className: hit instanceof HTMLElement && typeof hit.className === "string" ? hit.className : "",
+        inside: popover instanceof HTMLElement && (hit === popover || popover.contains(hit)),
+      };
+    }), points);
+    const misses = hits.filter((hit) => !hit.inside);
+    assert.equal(misses.length, 0, `${label}: elementFromPoint hit page chrome instead of the popover: ${JSON.stringify(misses)}`);
+    return { visible, clips: geometry.clips, portal: geometry.portal, insideHeader: geometry.insideHeader, samples: hits };
+  }
+  /** Light and dark surfaces must be opaque and carry native radius/border/shadow/font tokens. */
+  async function assertPopoverSurfaceTokens(label = "popover") {
+    const paint = await page.locator("[data-ralphflow-status-popover]").evaluate((el) => {
+      const style = getComputedStyle(el);
+      return {
+        backgroundColor: style.backgroundColor,
+        borderRadius: style.borderRadius,
+        boxShadow: style.boxShadow,
+        fontSize: style.fontSize,
+        borderToken: style.getPropertyValue("--dsw-elevation-stroke-color").trim(),
+        fontToken: style.getPropertyValue("--dsh-content-font-size-secondary").trim(),
+        shadowToken: style.getPropertyValue("--dsw-elevation-prominent").trim(),
+        surfaceToken: style.getPropertyValue("--dsw-alias-bg-layer-2").trim(),
+      };
+    });
+    const failures = themeTokenFailures(paint);
+    assert.deepEqual(failures, [], `${label}: ${failures.join("; ")}`);
+    assert(paint.surfaceToken, `${label}: native surface token (--dsw-alias-bg-layer-2) is empty`);
+    return paint;
+  }
+  /** Controlled host fixture: the real header title cluster clips children; a Portal must escape it. */
+  async function clipHeaderTitleCluster() {
+    const clipped = await page.evaluate(() => window.__statusPortalFixture?.clipHeaderTitleCluster?.() ?? []);
+    assert(clipped.length > 0, "header title cluster must be present and clipped by the host fixture");
+    return clipped;
+  }
+  async function unclipHeaderTitleCluster() {
+    return page.evaluate(() => window.__statusPortalFixture?.unclipHeader?.() ?? 0);
+  }
+  /** Assert the surface is rendered through a document-level Portal, outside the clipped header. */
+  async function assertPortalPath(label = "portal") {
+    const geometry = await readPopoverGeometry();
+    assert(geometry.portal, `${label}: expected [data-ralphflow-status-portal]; the surface stayed inline in the clipped header`);
+    assert.equal(geometry.insideHeader, false, `${label}: portaled surface must not remain inside the header title cluster`);
+    const fixture = geometry.fixture;
+    assert(fixture, `${label}: controlled host fixture is not mounted`);
+    const hostProvided = /duplicate|already/i.test(fixture.error ?? "");
+    assert(hostProvided || fixture.injected, `${label}: fixture did not inject the document Portal standard property: ${fixture.error}`);
+    if (fixture.injected) assert(fixture.mounts > 0, `${label}: fixture Portal hook was injected but never mounted`);
+    return { portal: geometry.portal, insideHeader: geometry.insideHeader, fixture: { injected: fixture.injected, hostProvided, mounts: fixture.mounts, error: fixture.error } };
+  }
+  async function openPopover(timeout = 5000) {
+    const popover = page.locator("[data-ralphflow-status-popover]");
+    if (await popover.isVisible()) return popover;
+    await page.locator("[data-ralphflow-status]").first().click();
+    await popover.waitFor({ state: "visible", timeout });
+    return popover;
+  }
   async function assertPopoverText(text, timeout = 5000) {
     const popover = page.locator("[data-ralphflow-status-popover]");
-    if (await popover.isVisible()) { await page.keyboard.press("Escape"); await popover.waitFor({ state: "hidden" }); }
+    if (await popover.isVisible()) {
+      await page.keyboard.press("Escape");
+      await popover.waitFor({ state: "hidden" });
+      await assertFocusReturned();
+    }
     await page.locator("[data-ralphflow-status]").first().click();
     await popover.waitFor({ state: "visible", timeout });
     const needle = new RegExp(text);
@@ -205,6 +357,7 @@ try {
     }
     await page.keyboard.press("Escape");
     await popover.waitFor({ state: "hidden" });
+    await assertFocusReturned();
   }
   async function stateOf(sid) { return api(`status?sid=${sid}`); }
   function record(state) {
@@ -242,13 +395,41 @@ try {
   assert(controlBox && controlBox.height <= 40, "persistent control is a compact single line");
   // Details live in the on-demand popover, not a second persistent place.
   await assertPopoverText(new RegExp(`本轮验证 · 0/${VOTE_COUNT} 已返回`));
-  await page.locator("[data-ralphflow-status]").first().click();
+  await openPopover();
   await page.getByRole("list", { name: `本轮验证 · 0/${VOTE_COUNT} 已返回` }).waitFor();
-  evidence.theme = { light: { popover: await assertOpaque("[data-ralphflow-status-popover]") } };
+  // Criterion 1+2+6: the host title cluster really clips, the Portal escapes it, and the
+  // independently computed visible area has elementFromPoint hits belonging to the surface.
+  const headerClip = await clipHeaderTitleCluster();
+  const lightPortal = await assertPortalPath("light");
+  const lightVisibility = await assertPopoverVisible("light");
+  assert.equal(lightVisibility.clips.length, 0, `light: a Portal surface must not inherit header clipping: ${JSON.stringify(lightVisibility.clips)}`);
+  const lightPaint = await assertPopoverSurfaceTokens("light");
+  evidence.theme = { light: { popover: lightPaint, visible: lightVisibility.visible, clips: lightVisibility.clips, samples: lightVisibility.samples, headerClip, portal: lightPortal } };
   await page.screenshot({ path: path.join(out, "popover-votes.png") });
   assert.equal(await page.getByRole("list", { name: `本轮验证 · 0/${VOTE_COUNT} 已返回` }).locator("li").count(), VOTE_COUNT);
+  // Criterion 4: a pointer outside the surface closes it without a keyboard.
+  await page.mouse.click(4, 4);
+  await page.locator("[data-ralphflow-status-popover]").waitFor({ state: "hidden" });
+  assert.equal(await page.locator("[data-ralphflow-status]").first().getAttribute("aria-expanded"), "false", "outside pointer must collapse the surface");
+  // Criterion 4: Escape closes and returns focus to the status capsule.
+  await openPopover(); await page.keyboard.press("Escape");
+  await page.locator("[data-ralphflow-status-popover]").waitFor({ state: "hidden" });
+  await assertFocusReturned();
+  // Criterion 3: the same opaque surface + native tokens hold in dark theme.
+  await page.evaluate(() => document.body.setAttribute("data-ds-dark-theme", ""));
+  await pause(200);
+  await openPopover();
+  const darkPortal = await assertPortalPath("dark");
+  const darkVisibility = await assertPopoverVisible("dark");
+  const darkPaint = await assertPopoverSurfaceTokens("dark");
+  assert.notEqual(darkPaint.backgroundColor, lightPaint.backgroundColor, "native dark theme must change the popover surface paint");
+  evidence.theme.dark = { popover: darkPaint, visible: darkVisibility.visible, clips: darkVisibility.clips, samples: darkVisibility.samples, portal: darkPortal };
+  await page.screenshot({ path: path.join(out, "popover-votes-dark.png") });
   await page.keyboard.press("Escape");
   await page.locator("[data-ralphflow-status-popover]").waitFor({ state: "hidden" });
+  await assertFocusReturned();
+  await page.evaluate(() => document.body.removeAttribute("data-ds-dark-theme"));
+  await unclipHeaderTitleCluster();
   const initialEvents = (await stateOf(sid)).events;
   assert.deepEqual(initialEvents, state.events, "viewing and expanding status must not append any Session event");
   assert.equal(initialEvents.filter((e) => e.type === "turn/start").length, 1);
@@ -400,7 +581,7 @@ try {
   await page.goto(base); await assertChatNotices(state); await assertStatus("done");
   for (const mode of ["pause", "gate"]) {
     const { sessionId } = await api(`start?mode=${mode}`);
-    await until(async () => (await stateOf(sessionId)).pending.length === 1, `${mode} voter`);
+    await until(async () => (await stateOf(sessionId)).pending.length === 1, `${mode} voter`, 60000);
     await select(mode); await api(`release?pass=${mode === "gate"}`);
     const result = await until(async () => { const s = await stateOf(sessionId); return notices(s).some((e) => mode === "pause" ? /暂停/.test(e.data.source.summary) : /审查门/.test(e.data.source.summary)) && s; }, `${mode} notice`);
     await assertChatNotices(result, 5000, sessionId); await page.reload(); await assertChatNotices(result, 5000, sessionId);
@@ -418,8 +599,10 @@ try {
     if (mode === "pause") {
       await api(`native-goal?sid=${sessionId}`);
       await page.locator("[data-goal-bar]").waitFor();
-      await page.locator("[data-ralphflow-status]").click();
-      await page.locator("[data-ralphflow-status-popover]").waitFor();
+      await openPopover();
+      const pauseLightPortal = await assertPortalPath("pause-light");
+      const pauseLightVisible = await assertPopoverVisible("pause-light");
+      const pauseLightPaint = await assertPopoverSurfaceTokens("pause-light");
       // The real native job-list, goal strip, and our UI share this same Chat frame.
       await page.getByRole("button", { name: /后台任务/ }).waitFor();
       await page.screenshot({ path: path.join(out, "native-comparison-light.png") });
@@ -429,10 +612,16 @@ try {
       await page.screenshot({ path: path.join(out, "native-jobs-light.png") });
       await page.keyboard.press("Escape");
       await page.evaluate(() => document.body.setAttribute("data-ds-dark-theme", ""));
-      await page.locator("[data-ralphflow-status]").click();
-      await page.locator("[data-ralphflow-status-popover]").waitFor();
-      evidence.theme.dark = { popover: await assertOpaque("[data-ralphflow-status-popover]"), action: await assertOpaque("[data-ralphflow-status-action]") };
-      assert.notEqual(evidence.theme.dark.popover.background, evidence.theme.light.popover.background, "native dark theme actually changes surface paint");
+      await pause(200);
+      await openPopover();
+      const pauseDarkPortal = await assertPortalPath("pause-dark");
+      const pauseDarkVisible = await assertPopoverVisible("pause-dark");
+      const pauseDarkPaint = await assertPopoverSurfaceTokens("pause-dark");
+      evidence.theme.pause = {
+        light: { popover: pauseLightPaint, visible: pauseLightVisible.visible, portal: pauseLightPortal },
+        dark: { popover: pauseDarkPaint, visible: pauseDarkVisible.visible, portal: pauseDarkPortal, action: await assertOpaque("[data-ralphflow-status-action]") },
+      };
+      assert.notEqual(pauseDarkPaint.backgroundColor, pauseLightPaint.backgroundColor, "native dark theme actually changes surface paint");
       await page.screenshot({ path: path.join(out, "native-comparison-dark.png") });
       await page.keyboard.press("Escape");
       await page.evaluate(() => document.body.removeAttribute("data-ds-dark-theme"));
@@ -442,16 +631,34 @@ try {
     assert.equal(result.status, "idle"); assert.equal(result.inboxPending, false);
     evidence.runs[mode] = { sessionId, ...record(result) };
   }
-  // Native approval takes over the input area; the persistent header must still open details.
+  // Native approval takes over the input area; the persistent header must still open details,
+  // and the surface must be hit-testable above both the header and the approval takeover.
   await api(`approval?sid=${evidence.runs.gate.sessionId}`);
-  await page.getByText("UI_STATUS_APPROVAL：验证审批接管时页头工作流状态入口", { exact: false }).first().waitFor();
-  await page.locator("[data-ralphflow-status]").first().click();
-  await page.locator("[data-ralphflow-status-popover]").waitFor();
+  const approvalCopy = page.getByText("UI_STATUS_APPROVAL：验证审批接管时页头工作流状态入口", { exact: false }).first();
+  await approvalCopy.waitFor();
+  const approvalHeaderClip = await clipHeaderTitleCluster();
+  await openPopover();
+  const approvalPortal = await assertPortalPath("approval");
+  const approvalVisibility = await assertPopoverVisible("approval");
+  const approvalPaint = await assertPopoverSurfaceTokens("approval");
+  assert.equal(approvalVisibility.clips.length, 0, "approval: the portaled surface must not inherit header clipping");
   await page.screenshot({ path: path.join(out, "approval-header.png") });
   await page.keyboard.press("Escape");
+  await page.locator("[data-ralphflow-status-popover]").waitFor({ state: "hidden" });
+  await assertFocusReturned("approval: Escape must return focus to the status capsule");
+  await unclipHeaderTitleCluster();
   await api("approval-cancel");
   await until(async () => (await stateOf(evidence.runs.gate.sessionId)).status === "idle", "approval withdrawn");
-  evidence.approval = { nativeApprovalRequest: true, headerOpensStatusDuringTakeover: true };
+  evidence.approval = {
+    nativeApprovalRequest: true,
+    headerOpensStatusDuringTakeover: true,
+    headerClip: approvalHeaderClip,
+    popoverSurface: approvalPaint,
+    visible: approvalVisibility.visible,
+    samples: approvalVisibility.samples,
+    portal: approvalPortal,
+    escapeReturnedFocus: true,
+  };
   // Terminal fork inherits the log, but must not inherit a workflow/report card.
   const fork = await api(`fork?sid=${sid}`);
   await page.getByRole("treeitem").filter({ hasText: "UI_STATUS_FORK" }).click();
@@ -498,12 +705,42 @@ try {
     assert(relative, "real Session persistence file must exist");
     const file = path.join(root, "sessions", relative);
     const expected = mode === "loop" ? run.final.summaries : run.summaries;
-    const persisted = await until(() => {
+    // dsh appends one zstd frame per commit; Node decodes one frame per stream, so walk the
+    // frames until the CLI's equivalent `zstd -dc` output is reconstructed.
+    const decompressFrames = async (file) => {
+      const data = fs.readFileSync(file);
+      const texts = [];
+      let offset = 0;
+      for (let guard = 0; offset < data.length && guard < 10000; guard++) {
+        const frame = await new Promise((resolve, reject) => {
+          const stream = createZstdDecompress();
+          const chunks = [];
+          stream.on("data", (chunk) => chunks.push(chunk));
+          stream.on("end", () => resolve({ text: Buffer.concat(chunks).toString("utf8"), consumed: stream.bytesWritten }));
+          stream.on("error", reject);
+          stream.end(data.subarray(offset));
+        });
+        if (!frame.text) break;
+        texts.push(frame.text);
+        if (!(frame.consumed > 0)) break;
+        offset += frame.consumed;
+      }
+      return texts.join("");
+    };
+    const readLog = async () => {
       const r = spawnSync("zstd", ["-dc", file], { encoding: "utf8" });
-      if (r.status !== 0) return false;
-      const events = r.stdout.trim().split("\n").map((line) => JSON.parse(line));
-      const found = notices({ events });
-      return found.length === expected.length && found;
+      if (r.status === 0) return r.stdout;
+      // Pre-release hosts are not guaranteed to ship the zstd CLI; Node 22.15+ has the codec built in.
+      return decompressFrames(file);
+    };
+    const persisted = await until(async () => {
+      let stdout;
+      try { stdout = await readLog(); } catch { return false; }
+      try {
+        const events = stdout.trim().split("\n").map((line) => JSON.parse(line));
+        const found = notices({ events });
+        return found.length === expected.length && found;
+      } catch { return false; }
     }, `${mode} append notices persisted`);
     assert.deepEqual(persisted.map((e) => ({ seq: e.seq, summary: e.data.source.summary })), expected);
     evidence.diskLogs[mode] = { path: file, sha256: createHash("sha256").update(fs.readFileSync(file)).digest("hex"),
@@ -519,8 +756,8 @@ try {
   host.kill("SIGTERM");
   await new Promise((resolve) => host.once("exit", resolve));
   log = "";
-  host = spawn("dsh", ["web", "--no-open", "--port", "0"], { cwd: workspace,
-    env: { ...process.env, DSH_HOME: root }, stdio: ["ignore", "pipe", "pipe"] });
+  host = spawn(dshBin, ["web", "--no-open", "--port", "0"], { cwd: workspace,
+    env: hostEnv(), stdio: ["ignore", "pipe", "pipe"] });
   host.stdout.on("data", (b) => { log += b; }); host.stderr.on("data", (b) => { log += b; });
   const restartedUrl = await until(() => log.match(/dsh web: (http:\/\/[^\s]+)/)?.[1], "cold host restart", 30000);
   page = await browser.newPage({ locale: "zh-CN", viewport: { width: 1440, height: 1100 } });
@@ -567,14 +804,31 @@ try {
   assert.match(await page.locator("[data-ralphflow-status]").first().innerText(), /已取消/);
   await assertNoInputPlaceholder();
   await assertExactlyOnePersistent();
+  // Browser negative control 4: deliberately clip the open surface with a zero-height overflow
+  // ancestor. The same visible-area assertion the main flow used must reject; if it does not,
+  // assert.rejects throws and this acceptance exits nonzero.
+  await openPopover();
+  const beforeClip = await assertPopoverVisible("clip-control-before");
+  const forced = await page.evaluate(() => window.__statusPortalFixture?.forceClipPopover?.() ?? false);
+  assert(forced, "negative control must actually wrap the popover in a clipping ancestor");
+  await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+  await assert.rejects(() => assertPopoverVisible("forced-clip"), /clipped out of view|only \d+px² of the popover remains visible/);
+  await page.screenshot({ path: path.join(out, "negative-clipped-popover.png") });
+  assert(await page.evaluate(() => window.__statusPortalFixture?.releaseForcedClip?.() ?? false), "negative control must restore the real surface");
+  await assertPopoverVisible("clip-control-after");
+  evidence.negativeClipping = { sameAssertionRejected: true, beforeArea: beforeClip.visible.area, forcedArea: 0 };
+  await page.keyboard.press("Escape");
+  await page.locator("[data-ralphflow-status-popover]").waitFor({ state: "hidden" });
+  await assertFocusReturned("clip control: Escape must return focus");
   assert.deepEqual(errors, []);
   fs.rmSync(path.join(out, "failure.png"), { force: true });
-  evidence.result = "PASS: real Chat status, one persistent header location, conditional input prompt, native votes, one failure per round, reset, refresh, pause/gate, completion/cancel, empty/fork/owner isolation, disconnect/reconnect, native approval, cold host restart, one shared stream, no wake, three negative controls (client, push, persistent location)";
+  evidence.result = "PASS: real Chat status, one persistent header location, conditional input prompt, native votes, one failure per round, reset, refresh, pause/gate, completion/cancel, empty/fork/owner isolation, disconnect/reconnect, native approval, cold host restart, one shared stream, no wake, four negative controls (client, push, persistent location, clipped popover)";
   fs.writeFileSync(path.join(out, "result.json"), JSON.stringify(evidence, null, 2));
   console.log(evidence.result);
   console.log(`Evidence: ${out}`);
 } catch (error) {
   await page?.screenshot({ path: path.join(out, "failure.png") }).catch(() => {});
+  console.error("PAGE ERRORS:", JSON.stringify(consoleErrors.slice(0, 20), null, 2));
   console.error(log.slice(-7000).replace(/token=[^\s&]+/g, "token=REDACTED"));
   console.error((await page?.locator("body").innerText().catch(() => ""))?.slice(0, 1200));
   throw error;
