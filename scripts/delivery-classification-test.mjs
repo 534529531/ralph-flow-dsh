@@ -218,6 +218,8 @@ console.log("\nS3 运行期投递调用点清单（改了清单就必须来改�
     // 资产选择：纯函数，只决定打开时看哪个资产，不投递任何东西。
     "src/client/selection.ts": { deliverDirective: 0, deliverNotice: 0, deliverRound: 0, notify: 0 },
     "src/client/status-source.ts": { deliverDirective: 0, deliverNotice: 0, deliverRound: 0, notify: 0 },
+    // 只读浮层：纯内容渲染与定位计算，不投递任何东西。
+    "src/client/status-surface.tsx": { deliverDirective: 0, deliverNotice: 0, deliverRound: 0, notify: 0 },
     "src/client/status.tsx": { deliverDirective: 0, deliverNotice: 0, deliverRound: 0, notify: 0 },
     "src/client/viewer.tsx": { deliverDirective: 0, deliverNotice: 0, deliverRound: 0, notify: 0 },
     // `deliverStepDo` 是引擎**唯一**的 DO 投递漏斗：内部按 `opts.round` 选载体
