@@ -13,7 +13,7 @@
  * 这是纯读模型测试：直接穿过 placeStatusPopover 这一公开 Seam，不耦合组件内部状态。
  */
 import {
-  StatusSurface, placeStatusPopover, STATUS_VIEWPORT_MARGIN, STATUS_TRIGGER_GAP,
+  StatusSurface, placeStatusPopover, statusCss, STATUS_VIEWPORT_MARGIN, STATUS_TRIGGER_GAP,
 } from "../lib/client/status-surface.js";
 
 let passed = 0;
@@ -119,6 +119,21 @@ console.log("G 首帧测量前不可见");
     placement: { left: 120, top: 48, width: 380, maxHeight: 768 },
   }).props.children);
   check("取得测量结果后恢复可见", shown.props.style?.visibility === undefined && shown.props.style?.left === 120, JSON.stringify(shown.props.style));
+}
+
+console.log("H 首测高度与最终 maxHeight 同一上限");
+{
+  const portalRule = statusCss.match(/\.ralphflow-status-portal\s*\{[^}]*\}/)?.[0] ?? "";
+  check("Portal 首测不被内联模式的 480px 上限截断", /max-height:\s*none/.test(portalRule), portalRule);
+  const inlineRule = statusCss.match(/\.ralphflow-status-popover\s*\{[^}]*\}/)?.[0] ?? "";
+  check("内联模式保留原有的高度上限", /max-height:\s*min\(480px, 100vh - 140px\)/.test(inlineRule), inlineRule.slice(0, 80));
+  // 评审场景：视口 1000x800、anchor.bottom=700、内容固有高度 900px。
+  // Portal 首测拿到固有高度，top 与 maxHeight 使用同一个收缩后的 768px。
+  const content = size(380, 900);
+  const placed = placeStatusPopover(rect(120, 700), viewport(1000, 800), content);
+  const painted = Math.min(content.height, placed.maxHeight);
+  check("首帧顶点按内容高度向上收紧", placed.top === 16 && placed.maxHeight === 768, JSON.stringify(placed));
+  check("首帧底部不越出 16px 边距", placed.top + painted === 784, String(placed.top + painted));
 }
 
 check("视口边距常量保持 16px", STATUS_VIEWPORT_MARGIN === 16);

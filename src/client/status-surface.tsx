@@ -73,6 +73,10 @@ const clamp = (value: number, min: number, max: number): number => Math.min(Math
  * recompute a still-valid top. Omitting the size keeps the pre-measurement estimate, which only
  * widens to the available room below the trigger. Pure, so the headless seam can pin the
  * geometry without a browser layout.
+ *
+ * The measured height is expected to be the intrinsic content height (the portal class lifts the
+ * legacy 480px CSS cap): the same clamped height used for `top` is returned as `maxHeight`, so the
+ * first visible frame is already inside the bottom margin instead of growing past it afterwards.
  */
 export function placeStatusPopover(
   anchor: StatusAnchor,
@@ -152,7 +156,7 @@ export const statusCss = `
 .ralphflow-status-dot { flex: none; }
 .ralphflow-status > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .ralphflow-status-popover { position: absolute; right: 0; top: calc(100% + 8px); width: min(380px, calc(100vw - 32px)); max-height: min(480px, 100vh - 140px); z-index: 100; box-sizing: border-box; display: flex; flex-direction: column; gap: 8px; margin: 0; padding: 12px; overflow: auto; --dsw-elevation-stroke-color: var(--dsw-alias-border-l1); border: 0; border-radius: var(--dsw-radius-lg); background: var(--dsw-alias-bg-layer-2); box-shadow: var(--dsw-elevation-prominent); color: var(--dsw-alias-label-primary); font-size: var(--dsh-content-font-size-secondary); line-height: var(--dsw-font-xs-13-line-height); }
-.ralphflow-status-portal { position: fixed; right: auto; top: auto; z-index: 1100; }
+.ralphflow-status-portal { position: fixed; right: auto; top: auto; z-index: 1100; /* First layout pass measures the intrinsic height: the inline maxHeight returned by placeStatusPopover is the only height bound, so the first visible frame already matches the clamped top. */ max-height: none; }
 .ralphflow-status-popover-head { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; }
 .ralphflow-status-popover-title { min-width: 0; font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .ralphflow-status-popover-stage { flex: none; color: var(--dsw-alias-label-tertiary); white-space: nowrap; }
