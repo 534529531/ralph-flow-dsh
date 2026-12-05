@@ -12,7 +12,11 @@
  *   P4 记录不泄漏工具入参、工具输出、思考正文或提示词；
  *   P5 正常完成后归档日志保留按时间序的轨迹，人类报告只保留既有指路行；
  *   P6 正常完成 / 委派抛错 / AbortSignal 中止后监听均注销；
- *   P7 缺 childId、缺事件订阅能力、日志写入抛错时验证仍返回正确判定。
+ *   P7 缺 childId、缺事件订阅能力、日志写入抛错时验证仍返回正确判定；
+ *      三条降级路径都在验证进行中真实派发四类白名单事件，负向断言不是空真，
+ *      「日志抛错」用例还断言新增监听器确实尝试写过 `verifier_progress`；
+ *   P8 引擎链路下执行日志不可写：只经既有 `execution_log_write_failed` 告警，
+ *      验证仍返回正确判定并正常推进完成。
  */
 import fs from "node:fs";
 import os from "node:os";
@@ -98,19 +102,27 @@ function start(engine, sid) {
 }
 const caps = { outputSchema: true, agentPreset: true };
 
-function makeContext({ childId = "child-1", capabilities = caps, withOn = true } = {}) {
+/**
+ * 把验证委派停在「已拿到子会话标识、等待判定」的窗口里，便于在**验证进行中**派发真实事件。
+ * `childId: null` 模拟 stub provider 不回子会话标识（注意用 null 而不是 undefined：
+ * 参数默认值会把显式 undefined 又填回 "child-1"，负向用例就会假绿）；
+ * `withOn: false` 摘掉 `on`，模拟上下文没有事件订阅能力（`emit` 仍在，负向断言才能
+ * 证明「没挂监听」而不是「没派事件」）。
+ */
+function pendingContext({ childId = "child-1", withOn = true } = {}) {
+  let release;
   const ctx = new Context();
   ctx.provide("subagents", {
-    getProvider: () => ({ capabilities, inheritsParentContext: false }),
+    getProvider: () => ({ capabilities: caps, inheritsParentContext: false }),
     startActivation: async () => ({
-      ...(childId === undefined ? {} : { childId }),
-      result: Promise.resolve({ structured: { passed: true, reason: "progress-ok" }, output: [], stopReason: "completed" }),
+      ...(childId === null ? {} : { childId }),
+      result: new Promise((resolve) => { release = resolve; }),
     }),
   });
   ctx.provide("tools", { schemas: () => [] });
   ctx.provide("agents", { get: () => undefined });
-  if (!withOn) return { subagents: ctx.subagents, tools: ctx.tools, agents: ctx.agents };
-  return ctx;
+  if (!withOn) Object.defineProperty(ctx, "on", { value: undefined, configurable: true });
+  return { ctx, release: (value) => release(value) };
 }
 const session = (id) => ({ id });
 const ev = (type, data) => ({ type, data, seq: 1, time: Date.now() });
@@ -283,30 +295,129 @@ console.log("P6 正常完成 / 委派抛错 / AbortSignal 中止后监听注销"
     JSON.stringify(aborted));
 }
 
-console.log("P7 缺 childId / 缺事件订阅能力 / 日志抛错时静默降级");
+console.log("P7 缺 childId / 缺事件订阅能力 / 日志抛错时静默降级（验证进行中派发四类事件）");
 {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "rf-progress-degrade-"));
   const file = path.join(dir, "execution.log");
-  const noChild = makeContext({ childId: undefined });
-  const v1 = await runVerifier({ ctx: noChild }, reqOf(new AbortController().signal, fileLogger(file)));
-  check("stub provider 不返回子会话标识：验证仍返回正确判定", v1.status === "passed" && v1.reason === "progress-ok", JSON.stringify(v1));
-  check("stub provider 不返回子会话标识：不新增 verifier_progress", progressOf(parseJsonl(file)).length === 0,
-    JSON.stringify(progressOf(parseJsonl(file))));
+  // 四类白名单事件：只要监听器被错误挂上且按子会话匹配不严，这些事件就会落成 verifier_progress。
+  const whitelist = () => [
+    ev("step/start", { turn: 1, step: 1 }),
+    ev("tool/call", { turn: 1, step: 1, name: "bash", arguments: "DEGRADE-ARG" }),
+    ev("tool/result", { turn: 1, step: 1, message: { isError: false, content: "DEGRADE-OUT" } }),
+    ev("step/end", { turn: 1, step: 1 }),
+  ];
+  const emitAll = (ctx, id) => { for (const e of whitelist()) ctx.emit("session/event", session(id), e); };
 
-  const noOn = makeContext({ withOn: false });
-  const v2 = await runVerifier({ ctx: noOn }, reqOf(new AbortController().signal, fileLogger(file)));
-  check("上下文没有事件订阅能力：验证仍返回正确判定", v2.status === "passed" && v2.reason === "progress-ok", JSON.stringify(v2));
-  check("上下文没有事件订阅能力：不新增 verifier_progress", progressOf(parseJsonl(file)).length === 0);
+  // 缺 childId：启动回执没有子会话标识 → 不订阅；进行中派发四类事件也不得落盘。
+  {
+    const handle = pendingContext({ childId: null });
+    const running = runVerifier({ ctx: handle.ctx }, reqOf(new AbortController().signal, fileLogger(file)));
+    check("缺 childId 用例：验证确已启动并停在等待判定窗口", await waitFor(() => !!handle.release, 1000), "委派未发生");
+    await sleep(30); // 让「拿到回执 → 决定订阅」这段同步接线先跑完，再派事件。
+    emitAll(handle.ctx, "child-1");
+    check("stub provider 不返回子会话标识：进行中派发四类白名单事件也不新增 verifier_progress",
+      progressOf(parseJsonl(file)).length === 0, JSON.stringify(progressOf(parseJsonl(file))));
+    handle.release({ structured: { passed: true, reason: "progress-ok" }, output: [], stopReason: "completed" });
+    const v1 = await running;
+    check("stub provider 不返回子会话标识：验证仍返回正确判定", v1.status === "passed" && v1.reason === "progress-ok", JSON.stringify(v1));
+    check("stub provider 不返回子会话标识：结束后仍无 verifier_progress", progressOf(parseJsonl(file)).length === 0);
+  }
 
-  let writes = 0;
-  const throwing = () => { writes += 1; throw new Error("execution.log is read-only"); };
-  const v3 = await runVerifier({ ctx: makeContext() }, reqOf(new AbortController().signal, throwing));
-  check("单条日志写入抛错被吞掉：验证仍返回正确判定", v3.status === "passed" && v3.reason === "progress-ok", JSON.stringify(v3));
-  check("日志抛错没有额外失败路径（写入确实被尝试过）", writes > 0, String(writes));
+  // 无事件订阅能力：真实 Context 上摘掉 `on`；往同一条总线派发四类事件也不得落盘。
+  {
+    const handle = pendingContext({ withOn: false });
+    check("上下文确实没有事件订阅能力（on 不存在）", typeof handle.ctx.on === "undefined");
+    const running = runVerifier({ ctx: handle.ctx }, reqOf(new AbortController().signal, fileLogger(file)));
+    check("无订阅能力用例：验证确已启动并停在等待判定窗口", await waitFor(() => !!handle.release, 1000), "委派未发生");
+    await sleep(30);
+    emitAll(handle.ctx, "child-live");
+    check("上下文没有事件订阅能力：进行中派发四类白名单事件也不新增 verifier_progress",
+      progressOf(parseJsonl(file)).length === 0, JSON.stringify(progressOf(parseJsonl(file))));
+    handle.release({ structured: { passed: true, reason: "progress-ok" }, output: [], stopReason: "completed" });
+    const v2 = await running;
+    check("上下文没有事件订阅能力：验证仍返回正确判定", v2.status === "passed" && v2.reason === "progress-ok", JSON.stringify(v2));
+    check("上下文没有事件订阅能力：结束后仍无 verifier_progress", progressOf(parseJsonl(file)).length === 0);
+  }
 
-  const v4 = await runVerifier({ ctx: makeContext() }, reqOf(new AbortController().signal));
-  check("没有 logEvent 端口：验证仍返回正确判定", v4.status === "passed" && v4.reason === "progress-ok", JSON.stringify(v4));
+  // 执行日志不可写（公开接缝）：监听器必须真的尝试写 verifier_progress、吞掉异常、判定不变。
+  {
+    const handle = pendingContext();
+    const attempts = [];
+    const throwing = (level, event, extra) => {
+      attempts.push({ level, event, extra });
+      throw new Error("execution.log is read-only");
+    };
+    const running = runVerifier({ ctx: handle.ctx }, reqOf(new AbortController().signal, throwing));
+    check("日志抛错用例：验证确已启动并停在等待判定窗口", await waitFor(() => !!handle.release, 1000), "委派未发生");
+    await sleep(30);
+    emitAll(handle.ctx, "child-1");
+    const progressAttempts = attempts.filter((a) => a.event === "verifier_progress");
+    check("日志抛错时新增监听器确实尝试写 verifier_progress（四类事件各一次）",
+      progressAttempts.length === 4 &&
+      progressAttempts.every((a) => a.level === "info") &&
+      progressAttempts[0]?.extra?.kind === "step_start" && progressAttempts[0]?.extra?.childId === "child-1" &&
+      JSON.stringify(progressAttempts.map((a) => a.extra?.kind)) ===
+        JSON.stringify(["step_start", "tool_call", "tool_result", "step_end"]),
+      JSON.stringify(progressAttempts.map((a) => a.extra)));
+    check("日志抛错时 verifier_progress 记录只带精简元数据（无入参 / 输出 / 提示词正文）",
+      progressAttempts.every((a) => {
+        const extra = a.extra ?? {};
+        return !("arguments" in extra) && !("output" in extra) && !("prompt" in extra) && !("content" in extra);
+      }), JSON.stringify(progressAttempts.map((a) => a.extra)));
+    handle.release({ structured: { passed: true, reason: "progress-ok" }, output: [], stopReason: "completed" });
+    const v3 = await running;
+    check("单条日志写入抛错被吞掉：验证仍返回正确判定", v3.status === "passed" && v3.reason === "progress-ok", JSON.stringify(v3));
+    check("日志抛错没有额外失败路径（验证返回 passed，没有转 infra）", v3.status === "passed", JSON.stringify(v3));
+  }
+
+  // 没有 logEvent 端口：监听器照常过滤，零写入副作用、零失败路径，判定不变。
+  {
+    const handle = pendingContext();
+    const running = runVerifier({ ctx: handle.ctx }, reqOf(new AbortController().signal));
+    check("无 logEvent 端口用例：验证确已启动并停在等待判定窗口", await waitFor(() => !!handle.release, 1000), "委派未发生");
+    await sleep(30);
+    emitAll(handle.ctx, "child-1");
+    handle.release({ structured: { passed: true, reason: "progress-ok" }, output: [], stopReason: "completed" });
+    const v4 = await running;
+    check("没有 logEvent 端口：验证仍返回正确判定", v4.status === "passed" && v4.reason === "progress-ok", JSON.stringify(v4));
+  }
   forget(dir);
+}
+
+console.log("P8 引擎链路下执行日志不可写：只经既有 execution_log_write_failed 告警，验证照常推进");
+{
+  const ws = wsOf("readonly");
+  writeWorkflow(ws, "progress-probe", SINGLE_CHECK_YAML);
+  const stub = seededContext();
+  const warns = [];
+  const engine = createEngine(ws, {
+    deliverDirective: () => true,
+    deliverNotice: () => true,
+    verify: (req) => runVerifier({ ctx: stub.ctx }, req),
+    log: (level, event, data) => { if (level === "warn") warns.push({ event, data }); },
+  });
+  engine.ensureLayout();
+  const sid = `owner-ro-${RUN}`;
+  const id = start(engine, sid);
+  engine.onSubmit(sid, "完成");
+  check("P8 验证已启动并拿到子会话标识", await waitFor(() => !!stub.release, 2000), "委派未发生");
+  await sleep(50); // 让「拿到回执 → 决定订阅」这段同步接线先跑完，再破坏日志文件。
+  // 让 appendFileSync 稳定抛错：把执行日志文件换成同名目录（不依赖运行用户的读写权限）。
+  const logFile = logPathOf(ws, id);
+  fs.rmSync(logFile, { force: true });
+  fs.mkdirSync(logFile, { recursive: true });
+  stub.ctx.emit("session/event", session("child-live"), ev("step/start", { turn: 1, step: 1 }));
+  check("执行日志不可写：既有告警通道记录 execution_log_write_failed（event=verifier_progress）",
+    warns.some((w) => w.event === "execution_log_write_failed" && w.data?.event === "verifier_progress"),
+    JSON.stringify(warns));
+  check("执行日志不可写：verifier_progress 的失败告警只带实例与事件名，不改变判定",
+    warns.filter((w) => w.data?.event === "verifier_progress").length === 1, JSON.stringify(warns));
+  stub.release({ structured: { passed: true, reason: "progress-ok" }, output: [], stopReason: "completed" });
+  check("执行日志不可写：验证仍返回正确判定并正常推进到完成",
+    await waitFor(() => engine.readState(id) === null, 3000), "实例未完成");
+  const report = fs.existsSync(reportOf(ws, id)) ? fs.readFileSync(reportOf(ws, id), "utf-8") : "";
+  check("执行日志不可写：人类报告仍正常生成并标记完成", report.includes("- 状态：**完成**"), report.slice(0, 160));
+  forget(ws);
 }
 
 console.log(`\n${pass} passed, ${fail} failed`);
