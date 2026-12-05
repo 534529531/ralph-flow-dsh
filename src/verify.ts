@@ -501,6 +501,10 @@ function childIdOf(run: unknown): string | undefined {
  * 只按**精确的子会话标识**过滤；载荷只从事件取轻量元数据，工具入参/输出正文/思考/
  * 提示词绝不进入日志（T1 与日志体积约束）。注册、单条解析与写日志失败都静默降级，
  * 返回的注销函数由调用方在 `finally` 中无条件调用。
+ *
+ * **归属只取请求事实**：Flow 步骤用 `req.step.id` + `req.checkIndex`，Graph 节点额外用
+ * `req.graph` 的 `nodeId` / `attemptId`。验证委派模块不猜实例或节点身份，也不从别处
+ * 复制标识；这些键只出现在日志载荷里，不进 `state.json`、提示词或判定规则。
  */
 function subscribeVerifierProgress(ctx: Context, req: VerifyRequest, childId: string): () => void {
   const source = ctx as unknown as SessionEventSource;
@@ -515,8 +519,12 @@ function subscribeVerifierProgress(ctx: Context, req: VerifyRequest, childId: st
         const kind = VERIFIER_PROGRESS_KINDS[String(recordOf(event)?.type)];
         if (!kind) return;
         const data = recordOf(recordOf(event)?.data);
+        const graph = req.graph;
         const extra: Record<string, unknown> = {
-          step: req.graph?.nodeId ?? req.step.id,
+          step: graph?.nodeId ?? req.step.id,
+          // Graph 轨迹要与 Flow 步骤轨迹区分开：节点与 attempt 是请求携带的事实，
+          // 同名键与 Graph 引擎既有日志口径一致（node / attempt），不另立第二套标识。
+          ...(graph ? { node: graph.nodeId, attempt: graph.attemptId } : {}),
           checkIndex: req.checkIndex,
           childId,
           kind,
