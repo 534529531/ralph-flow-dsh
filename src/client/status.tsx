@@ -1,68 +1,32 @@
-import { useId, useRef, useState } from "react";
+import { useId, useLayoutEffect, useRef, useState } from "react";
 import { StateDot, useDismissOnOutsidePointer } from "@deepseek-ai/dsh-client-ui-primitives";
 import type { Context } from "@deepseek-ai/cordis";
 import { registerViewerTab } from "./viewer.js";
 import type {} from "@deepseek-ai/dsh-client-ui-conversation/client";
-import { statusRemote, type PauseResult, type WorkflowStage, type WorkflowStatus } from "../status-contract.js";
+import { statusRemote, type PauseResult, type WorkflowStage } from "../status-contract.js";
 import { createStatusSource, type ClientStatus } from "./status-source.js";
+import {
+  placeStatusPopover, StatusControlView, statusCss, statusPortalOf, watchStatusGeometry,
+  type DocumentPortalHook, type StatusPlacement,
+} from "./status-surface.js";
 
-const labels: Record<WorkflowStage, string> = {
-  executing: "待交卷", verifying: "独立验证中", gate: "等待你放行", paused: "已暂停",
-  switching: "切换步骤中", done: "已完成", cancelled: "已取消", failed: "失败", unavailable: "状态不可用",
-};
-const votes = { pending: "等待验证", running: "验证中", passed: "通过", failed: "未通过", infra: "验证者故障" };
-const checks: Record<string, string> = { passed: "已通过", failed: "未通过", infra: "验证未跑成", pending: "待验证", skipped: "已跳过" };
 /** The only stages that need the user to act. The input-area prompt appears for these and only these. */
 const actionStages: ReadonlySet<WorkflowStage> = new Set(["gate", "paused"]);
-const terminalStages: ReadonlySet<WorkflowStage> = new Set(["done", "cancelled", "failed"]);
 const whole = (s: ClientStatus) => s;
-type Props = { useWorkflowStatus: <T>(selector: (s: ClientStatus) => T) => T };
+type Props = {
+  useWorkflowStatus: <T>(selector: (s: ClientStatus) => T) => T;
+  /** Host global standard slot props: optional document-level Portal hook on dsh >= 0.2.3. */
+  useDocumentPortal?: DocumentPortalHook;
+};
+const samePlacement = (a: StatusPlacement, b: StatusPlacement): boolean =>
+  a.left === b.left && a.top === b.top && a.width === b.width && a.maxHeight === b.maxHeight;
 
-/**
- * Colors, radii, shadows, and typography use installed dsh theme tokens.
- * Geometry follows the native jobs trigger and goal dock. The opaque layer token
- * replaces dsh’s translucent menu material, as requested.
- */
-const css = `
-.ralphflow-status { position: relative; display: inline-flex; align-items: center; gap: 4px; max-width: min(320px, 38vw); min-height: 28px; padding: 3px 2px; border: 0; background: none; color: var(--dsw-alias-label-tertiary); font: inherit; font-size: var(--dsw-font-xxs-12-font-size); line-height: var(--dsw-font-xxs-12-line-height); cursor: pointer; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-variant-numeric: tabular-nums; }
-.ralphflow-status:hover, .ralphflow-status:focus-visible { color: var(--dsw-alias-label-secondary); }
-.ralphflow-status-dot { flex: none; }
-.ralphflow-status > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.ralphflow-status-popover { position: absolute; right: 0; top: calc(100% + 8px); width: min(380px, calc(100vw - 32px)); max-height: min(480px, 100vh - 140px); z-index: 100; box-sizing: border-box; display: flex; flex-direction: column; gap: 8px; margin: 0; padding: 12px; overflow: auto; --dsw-elevation-stroke-color: var(--dsw-alias-border-l1); border: 0; border-radius: var(--dsw-radius-lg); background: var(--dsw-alias-bg-layer-2); box-shadow: var(--dsw-elevation-prominent); color: var(--dsw-alias-label-primary); font-size: var(--dsh-content-font-size-secondary); line-height: var(--dsw-font-xs-13-line-height); }
-.ralphflow-status-popover-head { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; }
-.ralphflow-status-popover-title { min-width: 0; font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.ralphflow-status-popover-stage { flex: none; color: var(--dsw-alias-label-tertiary); white-space: nowrap; }
-.ralphflow-status-banner { padding: 6px 8px; border-radius: var(--dsw-radius-sm); background: var(--dsw-alias-bg-module-platform); color: var(--dsw-alias-label-secondary); overflow-wrap: anywhere; }
-.ralphflow-status-banner[data-kind="error"] { background: var(--dsw-alias-state-error-secondary); color: var(--dsw-alias-label-primary); }
-.ralphflow-status-hint { color: var(--dsw-alias-label-secondary); overflow-wrap: anywhere; }
-.ralphflow-status-task { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
-.ralphflow-status-label { color: var(--dsw-alias-label-tertiary); }
-.ralphflow-status-steps { margin: 4px 0; padding-left: 20px; }
-.ralphflow-status-steps li { overflow-wrap: anywhere; }
-.ralphflow-status-votes { margin: 4px 0; padding-left: 20px; }
-.ralphflow-status-votes li { overflow-wrap: anywhere; }
-.ralphflow-status-vote-check { color: var(--dsw-alias-label-tertiary); }
-.ralphflow-status-recent { margin: 4px 0; padding-left: 20px; }
-.ralphflow-status-recent li { overflow-wrap: anywhere; }
-.ralphflow-status-report { margin: 0; overflow-wrap: anywhere; }
-.ralphflow-status-report code { font-family: var(--dsw-font-mono, monospace); }
-.ralphflow-status-action-dock { width: calc(100% - 2 * var(--dsh-composer-side-clearance) - 4 * var(--dsh-composer-dock-inset)); margin: 0 auto; }
-.ralphflow-status-action { box-sizing: border-box; width: 100%; max-width: calc(var(--dsh-composer-card-max-width) - 4 * var(--dsh-composer-dock-inset)); margin: 0 auto; display: flex; align-items: center; gap: 8px; padding: 4px 12px; border: 0; border-radius: var(--dsw-radius-md); background: var(--dsw-alias-bg-layer-2); box-shadow: var(--dsw-elevation-panel); color: var(--dsw-alias-label-primary); font-size: var(--dsh-content-font-size-secondary); line-height: var(--dsw-font-xs-13-line-height); min-height: 36px; --dsw-elevation-stroke-color: var(--dsw-alias-border-l1); }
-.ralphflow-status-action-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.ralphflow-status-pause { flex: none; margin-left: auto; padding: 3px 10px; border: 1px solid var(--dsw-alias-border-l1); border-radius: var(--dsw-radius-sm); background: var(--dsw-alias-bg-layer-1); color: var(--dsw-alias-label-primary); font: inherit; cursor: pointer; }
-.ralphflow-status-pause:hover:not(:disabled) { background: var(--dsw-alias-bg-module-platform); }
-.ralphflow-status-pause:disabled { opacity: .6; cursor: default; }
-/* The timeline broadcast row keeps its record role; only its radius/font move to tokens. */
-.ralphflow-notice { margin: 8px 0; padding: 8px 12px; border-radius: var(--dsw-radius-sm); background: var(--dsw-alias-bg-module-platform); color: inherit; font-size: var(--dsh-content-font-size-secondary); line-height: 1.6; overflow-wrap: anywhere; }
-.ralphflow-notice > summary { cursor: pointer; }
-.ralphflow-notice-text { padding-top: 8px; white-space: pre-wrap; }
-`;
 /** One shared, idempotent stylesheet; no timers or per-instance style nodes. */
 export function injectStatusCss(): void {
   if (typeof document === "undefined" || document.querySelector("style[data-ralphflow-status-css]") !== null) return;
   const style = document.createElement("style");
   style.dataset.ralphflowStatusCss = "";
-  style.textContent = css;
+  style.textContent = statusCss;
   document.head.appendChild(style);
 }
 injectStatusCss();
@@ -74,78 +38,53 @@ function StatusDot({ stage }: { stage: WorkflowStage }) {
 }
 
 /** The single persistent location: bare text + dot, no container, dsh jobs-trigger style. */
-function WorkflowStatusControl({ useWorkflowStatus }: Props) {
-  const { status, connection } = useWorkflowStatus(whole);
+function WorkflowStatusControl({ useWorkflowStatus, useDocumentPortal }: Props) {
+  const { status, connection, error } = useWorkflowStatus(whole);
   const [opened, setOpened] = useState(false);
+  const [placement, setPlacement] = useState<StatusPlacement | null>(null);
   const id = useId();
   const root = useRef<HTMLDivElement>(null);
   const trigger = useRef<HTMLButtonElement>(null);
-  useDismissOnOutsidePointer(root, opened, setOpened);
+  const surface = useRef<HTMLDivElement>(null);
+  // The hook is stable for the component lifetime: new hosts pass it, old hosts omit the prop.
+  const Portal = statusPortalOf({ useDocumentPortal });
+  const portalEnabled = Portal !== null;
+  const statusId = status?.id ?? null;
+  // A portaled surface sits outside the trigger root; count it as inside for outside-dismiss.
+  useDismissOnOutsidePointer(root, opened, setOpened, surface);
+  useLayoutEffect(() => {
+    // No instance → no popover: drop every geometry listener instead of keeping them alive.
+    if (!statusId) { setOpened(false); setPlacement(null); return; }
+    if (!opened || !portalEnabled) { setPlacement(null); return; }
+    const triggerNode = trigger.current;
+    const surfaceNode = surface.current;
+    if (!triggerNode || !surfaceNode) return;
+    const measure = () => {
+      const anchor = triggerNode.getBoundingClientRect();
+      const box = surfaceNode.getBoundingClientRect();
+      const next = placeStatusPopover(
+        anchor,
+        { width: window.innerWidth, height: window.innerHeight },
+        { width: box.width, height: box.height },
+      );
+      // Recompute keeps the current position until a value actually changes, so a
+      // ResizeObserver callback cannot loop on placement-only renders.
+      setPlacement((current) => current && samePlacement(current, next) ? current : next);
+    };
+    // Layout commit: measure before paint, so the first visible frame is already placed.
+    measure();
+    return watchStatusGeometry(
+      window, surfaceNode, measure,
+      typeof ResizeObserver === "undefined" ? undefined : ResizeObserver,
+    );
+  }, [opened, portalEnabled, statusId]);
   if (!status) return null;
-  const terminal = terminalStages.has(status.stage);
-  const label = labels[status.stage];
-  return <div ref={root} style={{ position: "relative" }} onKeyDown={(e) => { if (e.key === "Escape") { setOpened(false); trigger.current?.focus(); } }}>
-    <button ref={trigger} type="button" className="ralphflow-status" data-ralphflow-status={status.id} data-stage={status.stage} data-connection={connection}
-      aria-expanded={opened} aria-controls={opened ? id : undefined} aria-label="查看工作流状态" onClick={() => setOpened((v) => !v)}
-      title={`${status.workflow} · ${status.kind === "graph" ? (status.graph?.current?.name ?? status.graph?.phase ?? "Graph") : status.step} · ${label}`}>
-      <StatusDot stage={status.stage} />
-      <span>{status.kind === "graph"
-        ? `${status.graph?.phase ?? label}${status.graph?.counts ? ` · ${status.graph.counts.completed}/${status.graph.counts.total}` : ""}${connection === "live" ? "" : " · 同步中"}`
-        : terminal ? `${label} · 报告` : `${status.step} · ${status.stage === "paused" ? `返工 ${status.failures} 次` : `第 ${status.failures + 1} 轮`} · ${label}`}{connection === "live" ? "" : " · 同步中"}</span>
-    </button>
-    {opened ? <WorkflowStatusPopover id={id} useWorkflowStatus={useWorkflowStatus} /> : null}
-  </div>;
-}
-
-function WorkflowStatusPopover({ id, useWorkflowStatus }: { id: string } & Props) {
-  const { status, connection, error } = useWorkflowStatus(whole);
-  if (!status) return null;
-  const terminal = terminalStages.has(status.stage);
-  const returned = status.votes.filter((v) => v.status === "passed" || v.status === "failed" || v.status === "infra").length;
-  // The internal failure budget is noise until it is nearly spent; only then surface n/m.
-  const nearLimit = status.maxFailures > 0 && status.failures > 0 && status.failures >= status.maxFailures * 0.8;
-  return <div id={id} className="ralphflow-status-popover" data-ralphflow-status-popover role="status">
-    <div className="ralphflow-status-popover-head">
-      <span className="ralphflow-status-popover-title">Ralph Flow · {status.workflow}</span>
-      <span className="ralphflow-status-popover-stage">{labels[status.stage]}{connection === "live" ? "" : " · 同步中"}</span>
-    </div>
-    {error ? <div className="ralphflow-status-banner" data-kind="error" role="status">Ralph Flow · {error}</div> : null}
-    {connection !== "live" && !error ? <div className="ralphflow-status-banner" role="status">正在重新同步，显示最后状态。</div> : null}
-    {!terminal && nearLimit ? <div className="ralphflow-status-banner" role="status">本步返工接近上限 · {status.failures}/{status.maxFailures}</div> : null}
-    {!terminal && status.hint ? <div className="ralphflow-status-hint">{status.hint}</div> : null}
-    {!terminal ? <p className="ralphflow-status-task">{status.task}</p> : null}
-    {status.kind === "graph" && status.graph ? <div>
-      <div className="ralphflow-status-label">节点 · {status.graph.counts.completed}/{status.graph.counts.total} 已完成{status.graph.counts.running ? ` · ${status.graph.counts.running} 在飞` : ""}</div>
-      <ol className="ralphflow-status-steps" aria-label="Graph 节点">
-        {status.graph.nodes.map((node) => <li key={node.id} aria-current={node.current ? "step" : undefined}>
-          {node.current ? "→ " : ""}<strong>{node.id}</strong> · {node.name} · {node.label}{node.check.mode !== "disabled" ? ` · CHECK ${checks[node.check.status] ?? node.check.status}` : ""}{node.check.reworks ? ` · 返工 ${node.check.reworks} 次` : ""}
-        </li>)}
-      </ol>
-      {status.graph.integration ? <div className="ralphflow-status-label">集成分支 {status.graph.integration.branch} · 已接纳 {status.graph.integration.accepted}</div> : null}
-      <div className="ralphflow-status-label">交付 · 已交付 {status.graph.delivery.delivered} · 未接纳 {status.graph.delivery.unaccepted} · 未验证 {status.graph.delivery.unverified} · 未完成 {status.graph.delivery.unfinished}</div>
-    </div> : null}
-    {status.kind !== "graph" && !terminal ? <div className="ralphflow-status-label">本步返工 {status.failures} 次</div> : null}
-    {status.kind !== "graph" && !terminal && status.steps.length ? <div>
-      <div className="ralphflow-status-label">步骤</div>
-      <ol className="ralphflow-status-steps" aria-label="工作流步骤">
-        {status.steps.map((step) => <li key={step.id} aria-current={step.current ? "step" : undefined}>
-          {step.current ? "→ " : ""}<strong>{step.id}</strong> · {step.description}{step.failures ? ` · 失败 ${step.failures} 次` : ""}
-        </li>)}
-      </ol>
-    </div> : null}
-    {status.kind !== "graph" && !terminal && status.votes.length ? <div>
-      <div className="ralphflow-status-label">本轮验证 · {returned}/{status.votes.length} 已返回</div>
-      <ul className="ralphflow-status-votes" aria-label={`本轮验证 · ${returned}/${status.votes.length} 已返回`}>
-        {status.votes.map((vote) => <li key={vote.index}>验证者 {vote.index}/{status.votes.length} · {votes[vote.status]}
-          {vote.check ? <div className="ralphflow-status-vote-check">检查依据：{vote.check}</div> : null}
-          {vote.reason ? <div>{vote.reason}</div> : null}</li>)}
-      </ul>
-    </div> : null}
-    {!terminal && status.recent.length ? <details><summary className="ralphflow-status-label">最近轨迹</summary>
-      <ul className="ralphflow-status-recent">{status.recent.map((event, index) => <li key={index}>{event.step} · {event.event}{event.detail ? `：${event.detail}` : ""}</li>)}</ul>
-    </details> : null}
-    {status.report ? <p className="ralphflow-status-report">报告：<code>{status.report}</code></p> : null}
-  </div>;
+  // Both host modes close through the same path: toggle state plus focus back on the trigger.
+  const close = () => { setOpened(false); trigger.current?.focus(); };
+  return <StatusControlView id={id} status={status} connection={connection} error={error}
+    opened={opened} Portal={Portal} placement={placement} dot={<StatusDot stage={status.stage} />}
+    rootRef={root} triggerRef={trigger} surfaceRef={surface}
+    onToggle={() => setOpened((v) => !v)} onClose={close} />;
 }
 
 /** Input-area prompt: present while the user must act, or while a Graph node is in flight. */

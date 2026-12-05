@@ -19,10 +19,13 @@ const files = fs.readdirSync(path.join(dir, "scripts"))
 
 let failed = 0;
 for (const f of files) {
-  // 测试必须读自己的隔离 HOME：`DSH_HOME` 会盖过 HOME，若继承用户真实配置，
-  // 用户级工作流（比如自建的 release.yaml）会漏进每一个用例。
+  // 测试必须读自己的隔离 HOME 与状态目录：`DSH_HOME` 会盖过 HOME，
+  // `RALPH_FLOW_STATE_DIR` / `RALPH_FLOW_HEADLESS` 会将状态重定向至外部或跳过项目级 workflows，
+  // 若继承宿主运行环境会污染外部活跃 Flow 实例或导致整批假失败。
   const env = { ...process.env };
   delete env.DSH_HOME;
+  delete env.RALPH_FLOW_STATE_DIR;
+  delete env.RALPH_FLOW_HEADLESS;
   const r = spawnSync(process.execPath, [path.join(dir, "scripts", f)], { cwd: dir, encoding: "utf-8", env });
   const lines = (r.stdout ?? "").split("\n");
   const tail = lines.filter((l) => /passed|APPLY_OK|failed/.test(l)).slice(-1)[0] ?? "";

@@ -146,6 +146,7 @@ const LEDGER = {
   "scripts/round-turn-test.mjs": "真实运行用例：真实 AgentLoop + 真实 Session；stub 模型在 DO 之后主动结束回合，验提醒落 next-turn（一轮=一个回合）；负对照把载体还原成 steer",
   "scripts/skills-surface-test.mjs": "技能面用例替身：真 SkillRegistry/CommandRuntime/SessionTitleService + `steer` 空实现（只记技能注册与命令解析，不投递）",
   "scripts/stop-pause-test.mjs": "停止按钮=暂停用例替身：真 Session + steer/append 记录，模拟宿主 turn/end aborted/user",
+  "scripts/status-capsule-test.mjs": "状态胶囊用例替身：cordis `ctx.inject` 替身触发槽位注册，不投递会话消息",
   "smoke-client.mts": "历史客户端冒烟：cordis ctx 替身的 `inject:` 属性，不是会话投递",
 };
 
@@ -218,6 +219,8 @@ console.log("\nS3 运行期投递调用点清单（改了清单就必须来改�
     // 资产选择：纯函数，只决定打开时看哪个资产，不投递任何东西。
     "src/client/selection.ts": { deliverDirective: 0, deliverNotice: 0, deliverRound: 0, notify: 0 },
     "src/client/status-source.ts": { deliverDirective: 0, deliverNotice: 0, deliverRound: 0, notify: 0 },
+    // 只读浮层：纯内容渲染与定位计算，不投递任何东西。
+    "src/client/status-surface.tsx": { deliverDirective: 0, deliverNotice: 0, deliverRound: 0, notify: 0 },
     "src/client/status.tsx": { deliverDirective: 0, deliverNotice: 0, deliverRound: 0, notify: 0 },
     "src/client/viewer.tsx": { deliverDirective: 0, deliverNotice: 0, deliverRound: 0, notify: 0 },
     // `deliverStepDo` 是引擎**唯一**的 DO 投递漏斗：内部按 `opts.round` 选载体
