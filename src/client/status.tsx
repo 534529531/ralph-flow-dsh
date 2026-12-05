@@ -6,7 +6,7 @@ import type {} from "@deepseek-ai/dsh-client-ui-conversation/client";
 import { statusRemote, type PauseResult, type WorkflowStage } from "../status-contract.js";
 import { createStatusSource, type ClientStatus } from "./status-source.js";
 import {
-  labels, placeStatusPopover, StatusSurface, statusCss, statusPortalOf, terminalStages,
+  labels, placeStatusPopover, StatusSurface, statusCss, statusPortalOf, terminalStages, watchStatusGeometry,
   type DocumentPortalHook, type StatusPlacement,
 } from "./status-surface.js";
 
@@ -18,6 +18,8 @@ type Props = {
   /** Host global standard slot props: optional document-level Portal hook on dsh >= 0.2.3. */
   useDocumentPortal?: DocumentPortalHook;
 };
+const samePlacement = (a: StatusPlacement, b: StatusPlacement): boolean =>
+  a.left === b.left && a.top === b.top && a.width === b.width && a.maxHeight === b.maxHeight;
 
 /** One shared, idempotent stylesheet; no timers or per-instance style nodes. */
 export function injectStatusCss(): void {
@@ -47,14 +49,35 @@ function WorkflowStatusControl({ useWorkflowStatus, useDocumentPortal }: Props) 
   // The hook is stable for the component lifetime: new hosts pass it, old hosts omit the prop.
   const Portal = statusPortalOf({ useDocumentPortal });
   const portalEnabled = Portal !== null;
+  const statusId = status?.id ?? null;
   // A portaled surface sits outside the trigger root; count it as inside for outside-dismiss.
   useDismissOnOutsidePointer(root, opened, setOpened, surface);
   useLayoutEffect(() => {
+    // No instance → no popover: drop every geometry listener instead of keeping them alive.
+    if (!statusId) { setOpened(false); setPlacement(null); return; }
     if (!opened || !portalEnabled) { setPlacement(null); return; }
-    const anchor = trigger.current?.getBoundingClientRect();
-    if (!anchor) return;
-    setPlacement(placeStatusPopover(anchor, { width: window.innerWidth, height: window.innerHeight }));
-  }, [opened, portalEnabled]);
+    const triggerNode = trigger.current;
+    const surfaceNode = surface.current;
+    if (!triggerNode || !surfaceNode) return;
+    const measure = () => {
+      const anchor = triggerNode.getBoundingClientRect();
+      const box = surfaceNode.getBoundingClientRect();
+      const next = placeStatusPopover(
+        anchor,
+        { width: window.innerWidth, height: window.innerHeight },
+        { width: box.width, height: box.height },
+      );
+      // Recompute keeps the current position until a value actually changes, so a
+      // ResizeObserver callback cannot loop on placement-only renders.
+      setPlacement((current) => current && samePlacement(current, next) ? current : next);
+    };
+    // Layout commit: measure before paint, so the first visible frame is already placed.
+    measure();
+    return watchStatusGeometry(
+      window, surfaceNode, measure,
+      typeof ResizeObserver === "undefined" ? undefined : ResizeObserver,
+    );
+  }, [opened, portalEnabled, statusId]);
   if (!status) return null;
   const terminal = terminalStages.has(status.stage);
   const label = labels[status.stage];
