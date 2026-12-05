@@ -34,8 +34,9 @@ const pickExport = (name) => {
 const StatusControlView = pickExport("StatusControlView");
 const statusPortalOf = pickExport("statusPortalOf");
 const statusDismissRegistration = pickExport("statusDismissRegistration");
+const useStatusOutsideDismiss = pickExport("useStatusOutsideDismiss");
 const closeStatusOnEscape = pickExport("closeStatusOnEscape");
-if (!StatusControlView || !statusPortalOf || !statusDismissRegistration || !closeStatusOnEscape) {
+if (!StatusControlView || !statusPortalOf || !statusDismissRegistration || !useStatusOutsideDismiss || !closeStatusOnEscape) {
   console.log(`\n${passed} passed, ${failed} failed`);
   process.exit(1);
 }
@@ -74,6 +75,48 @@ const escapeEvent = (key = "Escape") => {
   return event;
 };
 
+/** A DOM-ish node for the pointer target check: `contains` mirrors Element.contains. */
+function fakeNode(label) {
+  const children = [];
+  return {
+    label,
+    append(child) { children.push(child); return child; },
+    contains(target) { return target === this || children.some((child) => child.contains(target)); },
+  };
+}
+
+/**
+ * Controlled stand-in for the host `useDismissOnOutsidePointer`: same documented contract —
+ * a document-level pointerdown closes unless it lands inside the root or the portal surface.
+ * The host primitive pulls browser-only deps, so this fake lets the test dispatch real pointer
+ * targets through the production wiring.
+ */
+function createDismissHook() {
+  const calls = [];
+  let listener = null;
+  const hook = (root, open, setOpen, portal) => {
+    calls.push({ root, open, setOpen, portal });
+    // A new render replaces the previous effect: detach, then attach only while open.
+    listener = null;
+    if (!open) return;
+    listener = (target) => {
+      const insideRoot = root.current?.contains(target) === true;
+      const insideSurface = portal?.current?.contains(target) === true;
+      if (!insideRoot && !insideSurface) setOpen(false);
+    };
+  };
+  return {
+    hook,
+    last: () => calls[calls.length - 1],
+    isAttached: () => listener !== null,
+    dispatch(target) {
+      if (!listener) return false;
+      listener(target);
+      return true;
+    },
+  };
+}
+
 const pausedStatus = () => ({
   id: "run-flow", kind: "flow", workflow: "loop", task: "补齐浮层关闭交互", step: "implement",
   stage: "paused", hint: "用户暂停：等待数据", failures: 0, maxFailures: 0, updatedAt: "2026-12-04T00:00:00Z",
@@ -87,49 +130,81 @@ const pausedStatus = () => ({
  * `useDocumentPortal`), and the harness owns `opened` so a second click really toggles.
  */
 function createHost(portal) {
+  const status = pausedStatus();
   let opened = false;
-  const calls = { toggle: 0, close: 0, focus: 0, portalProps: null, portalMounts: 0 };
+  const calls = { toggle: 0, close: 0, dismissed: 0, focus: 0, portalProps: null, portalMounts: 0 };
   const HostPortal = (props) => { calls.portalMounts++; calls.portalProps = props; return props.children; };
   const Portal = statusPortalOf(portal ? { useDocumentPortal: () => HostPortal } : {});
+  const rootNode = fakeNode(portal ? "状态胶囊容器（Portal 宿主）" : "状态胶囊容器（内联宿主）");
+  const surfaceNode = fakeNode("浮层根");
+  // Inline mode mounts the popover inside the trigger container; Portal mode mounts it elsewhere.
+  if (!portal) rootNode.append(surfaceNode);
   const refs = {
-    root: { current: null },
+    root: { current: rootNode },
     trigger: { current: { focus() { calls.focus++; } } },
     surface: { current: null },
   };
-  const tree = () => render(StatusControlView({
-    id: "rf-status", status: pausedStatus(), connection: "live", error: null, opened, Portal,
-    placement: Portal ? { left: 120, top: 64, width: 380, maxHeight: 480 } : null,
-    dot: "•", rootRef: refs.root, triggerRef: refs.trigger, surfaceRef: refs.surface,
-    onToggle() { calls.toggle++; opened = !opened; },
-    onClose() { calls.close++; opened = false; },
-  }));
-  return { calls, refs, tree, isOpen: () => opened };
+  const dismiss = createDismissHook();
+  const tree = () => {
+    refs.surface.current = opened ? surfaceNode : null;
+    return render(StatusControlView({
+      id: "rf-status", status, connection: "live", error: null, opened, Portal,
+      placement: Portal ? { left: 120, top: 64, width: 380, maxHeight: 480 } : null,
+      dot: "•", rootRef: refs.root, triggerRef: refs.trigger, surfaceRef: refs.surface,
+      onToggle() { calls.toggle++; opened = !opened; },
+      onClose() { calls.close++; opened = false; },
+    }));
+  };
+  // React commits effects after render; the test runs the same wiring after each tree().
+  const wire = (statusId = status.id) => useStatusOutsideDismiss(
+    dismiss.hook, refs.root, opened, statusId, refs.surface,
+    (open) => { opened = open; if (!open) calls.dismissed++; },
+  );
+  return { calls, refs, tree, wire, dismiss, surfaceNode, isOpen: () => opened };
 }
 
-console.log("A 展开浮层：内部点击与折叠项不关闭");
+console.log("A 展开浮层：内部指针不关闭，浮层外页面指针关闭");
 for (const [mode, portal] of [["Portal 宿主", true], ["内联降级宿主", false]]) {
   const host = createHost(portal);
   let tree = host.tree();
-  check(`${mode}：初始收起时没有浮层，也没有键盘监听`, popoverOf(tree) === undefined && tree.props.onKeyDown === undefined);
+  host.wire();
+  check(`${mode}：初始收起时没有浮层，也不注册外部点击监听`,
+    popoverOf(tree) === undefined && tree.props.onKeyDown === undefined
+    && host.dismiss.isAttached() === false && host.dismiss.last()?.open === false,
+    JSON.stringify(host.dismiss.last()));
   buttonOf(tree).props.onClick();
   tree = host.tree();
+  host.wire();
   const popover = popoverOf(tree);
   check(`${mode}：点击状态胶囊展开浮层，aria-expanded=true`, popover !== undefined && buttonOf(tree).props["aria-expanded"] === true && host.isOpen());
-  check(`${mode}：外部点击钩子收到的浮层根元素引用就是浮层根节点`, popover?.ref === host.refs.surface);
+  const registration = host.dismiss.last();
+  check(`${mode}：展开后外部点击钩子收到浮层根元素引用且内部点击算内部`,
+    registration?.open === true && registration.portal === host.refs.surface
+    && popover?.ref === host.refs.surface && host.dismiss.isAttached(),
+    JSON.stringify({ open: registration?.open, hasPortal: registration?.portal === host.refs.surface }));
   check(`${mode}：浮层内「最近轨迹」折叠项与报告路径可读`,
     find(popover, (element) => element.type === "details") !== undefined
     && find(popover, (element) => element.type === "summary") !== undefined
     && textOf(popover).includes("/reports/run-flow.json"),
     textOf(popover).slice(0, 200));
-  check(`${mode}：浮层内部没有任何点击/指针关闭处理（点折叠项与复制路径不关浮层）`,
-    [...elements(popover)].every((element) => typeof element.props.onClick !== "function" && typeof element.props.onPointerDown !== "function"));
-  // Simulate the native activation of the disclosure row and selecting the report path: with no
-  // close handler anywhere in the surface subtree, the popover stays open.
-  const summary = find(popover, (element) => element.type === "summary");
-  const reportCode = find(popover, (element) => element.type === "code");
-  summary?.props.onClick?.({});
-  reportCode?.props.onClick?.({});
-  check(`${mode}：在浮层内操作后浮层仍展开、未走关闭路径`, host.isOpen() && host.calls.close === 0, JSON.stringify(host.calls));
+  // Dispatch pointerdown through the same registration: targets inside the popover stay inside,
+  // a target on the page outside it is a real outside click. A wrong/omitted surface ref closes here.
+  const summaryNode = host.surfaceNode.append(fakeNode("最近轨迹折叠项"));
+  const reportNode = host.surfaceNode.append(fakeNode("报告路径"));
+  host.dismiss.dispatch(summaryNode);
+  check(`${mode}：在「最近轨迹」折叠项上按下指针不关闭浮层`,
+    host.isOpen() && host.calls.dismissed === 0, JSON.stringify(host.calls));
+  host.dismiss.dispatch(reportNode);
+  check(`${mode}：在报告路径上选中并复制时的指针不关闭浮层`,
+    host.isOpen() && host.calls.dismissed === 0, JSON.stringify(host.calls));
+  host.dismiss.dispatch(fakeNode("浮层外页面区域"));
+  check(`${mode}：指针落在浮层外页面区域时关闭浮层`,
+    !host.isOpen() && host.calls.dismissed === 1, JSON.stringify(host.calls));
+  tree = host.tree();
+  host.wire();
+  check(`${mode}：外部点击关闭后浮层移除且不再注册监听`,
+    popoverOf(tree) === undefined && host.dismiss.isAttached() === false,
+    JSON.stringify(host.dismiss.last()));
 }
 
 console.log("B 再次点击状态胶囊按钮收起浮层");
@@ -138,11 +213,14 @@ for (const [mode, portal] of [["Portal 宿主", true], ["内联降级宿主", fa
   let tree = host.tree();
   buttonOf(tree).props.onClick();
   tree = host.tree();
-  check(`${mode}：第一次点击展开`, host.isOpen() && popoverOf(tree) !== undefined);
+  host.wire();
+  check(`${mode}：第一次点击展开`, host.isOpen() && popoverOf(tree) !== undefined && host.dismiss.isAttached());
   buttonOf(tree).props.onClick();
   tree = host.tree();
+  host.wire();
   check(`${mode}：第二次点击收起浮层`, !host.isOpen() && popoverOf(tree) === undefined);
-  check(`${mode}：收起后按钮 aria-expanded=false 且不残留键盘监听`, buttonOf(tree).props["aria-expanded"] === false && tree.props.onKeyDown === undefined);
+  check(`${mode}：收起后按钮 aria-expanded=false、不残留键盘与外部点击监听`,
+    buttonOf(tree).props["aria-expanded"] === false && tree.props.onKeyDown === undefined && host.dismiss.isAttached() === false);
 }
 
 console.log("C Escape 关闭、阻止默认行为并归还焦点");
@@ -190,11 +268,28 @@ console.log("D 外部点击监听只在展开且有实例状态时注册");
 {
   const repo = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
   const source = fs.readFileSync(path.join(repo, "src/client/status.tsx"), "utf8");
-  check("复用宿主 UI 原语的外部点击关闭钩子", /useDismissOnOutsidePointer\s*\(/.test(source));
-  check("外部点击关闭钩子显式传入浮层根元素引用", /useDismissOnOutsidePointer\(\s*root\s*,\s*dismiss\.open\s*,\s*setOpened\s*,\s*dismiss\.surface\s*\)/.test(source));
+  const wiring = fs.readFileSync(path.join(repo, "src/client/status-surface.tsx"), "utf8");
+  check("复用宿主 UI 原语的外部点击关闭钩子",
+    /import\s*\{[^}]*useDismissOnOutsidePointer[^}]*\}\s*from\s*"@deepseek-ai\/dsh-client-ui-primitives"/.test(source)
+    && /useStatusOutsideDismiss\(\s*useDismissOnOutsidePointer\s*,/.test(source));
+  check("外部点击关闭钩子显式传入浮层根元素引用",
+    /hook\(\s*root\s*,\s*dismiss\.open\s*,\s*setOpened\s*,\s*dismiss\.surface\s*\)/.test(wiring));
   const verifyAll = fs.readFileSync(path.join(repo, "scripts/verify-all.mjs"), "utf8");
   check("用例在默认离线验收的扫描范围内", path.basename(fileURLToPath(import.meta.url)).endsWith("-test.mjs")
     && /\.endsWith\("-test\.mjs"\)/.test(verifyAll));
+}
+
+console.log("E 实例状态消失后外部点击监听不残留");
+{
+  const host = createHost(true);
+  let tree = host.tree();
+  buttonOf(tree).props.onClick();
+  tree = host.tree();
+  host.wire();
+  check("展开且存在有效实例状态时注册外部点击监听", host.dismiss.isAttached() && host.dismiss.last().open === true);
+  host.wire(null);
+  check("实例状态消失后注销外部点击监听", host.dismiss.isAttached() === false && host.dismiss.last().open === false);
+  check("实例状态消失后页面指针不再走关闭路径", host.dismiss.dispatch(fakeNode("浮层外页面区域")) === false);
 }
 
 console.log(`\n${passed} passed, ${failed} failed`);

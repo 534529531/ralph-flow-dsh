@@ -184,6 +184,32 @@ export function statusDismissRegistration(
   return { open: opened && statusId !== null, surface };
 }
 
+/** The host outside-pointer hook's shape; injected so the headless seam can stand in for the DOM. */
+export type StatusOutsidePointerHook = (
+  root: RefObject<HTMLElement | null>,
+  open: boolean,
+  setOpen: (open: boolean) => void,
+  portal?: RefObject<HTMLElement | null>,
+) => void;
+
+/**
+ * Wire the host's outside-pointer hook from the open + instance-state contract. The slot
+ * component passes the real host hook; the headless seam passes a controlled fake, so a
+ * pointerdown inside or outside the popover is observable without a browser.
+ */
+export function useStatusOutsideDismiss(
+  hook: StatusOutsidePointerHook,
+  root: RefObject<HTMLElement | null>,
+  opened: boolean,
+  statusId: string | null,
+  surface: RefObject<HTMLDivElement> | undefined,
+  setOpened: (open: boolean) => void,
+): StatusDismissRegistration {
+  const dismiss = statusDismissRegistration(opened, statusId, surface);
+  hook(root, dismiss.open, setOpened, dismiss.surface);
+  return dismiss;
+}
+
 /**
  * Colors, radii, shadows, and typography use installed dsh theme tokens.
  * Geometry follows the native jobs trigger and goal dock. The opaque layer token

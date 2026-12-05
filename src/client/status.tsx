@@ -6,7 +6,7 @@ import type {} from "@deepseek-ai/dsh-client-ui-conversation/client";
 import { statusRemote, type PauseResult, type WorkflowStage } from "../status-contract.js";
 import { createStatusSource, type ClientStatus } from "./status-source.js";
 import {
-  placeStatusPopover, StatusControlView, statusCss, statusDismissRegistration, statusPortalOf, watchStatusGeometry,
+  placeStatusPopover, StatusControlView, statusCss, statusPortalOf, useStatusOutsideDismiss, watchStatusGeometry,
   type DocumentPortalHook, type StatusPlacement,
 } from "./status-surface.js";
 
@@ -52,8 +52,7 @@ function WorkflowStatusControl({ useWorkflowStatus, useDocumentPortal }: Props) 
   const statusId = status?.id ?? null;
   // A portaled surface sits outside the trigger root; count it as inside for outside-dismiss.
   // Registration drops on close or when the instance status disappears, so no listener remains.
-  const dismiss = statusDismissRegistration(opened, statusId, surface);
-  useDismissOnOutsidePointer(root, dismiss.open, setOpened, dismiss.surface);
+  const dismiss = useStatusOutsideDismiss(useDismissOnOutsidePointer, root, opened, statusId, surface, setOpened);
   useLayoutEffect(() => {
     // No instance → no popover: drop every geometry listener instead of keeping them alive.
     if (!statusId) { setOpened(false); setPlacement(null); return; }
