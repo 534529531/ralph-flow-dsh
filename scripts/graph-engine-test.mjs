@@ -27,13 +27,14 @@ process.env.HOME = home;
 process.env.DSH_HOME = path.join(home, ".dsh");
 
 const mainSession = "session-main";
+// 测试纪律（design §8）：projectDir 与会话工作区是两个不同的临时目录，不拿同一个目录冒充两者。
 const workspace = fs.mkdtempSync(path.join(os.tmpdir(), "rf-graph-ws-"));
 process.env.RALPHFLOW_GRAPH_ARTIFACT = "1";
 const projectDir = fs.mkdtempSync(path.join(os.tmpdir(), "rf-graph-project-"));
 const tempDirs = [workspace, projectDir];
 const rfOf = (dir) => path.join(dir, ".dsh", "ralph-flow");
 const graphsOf = (dir) => path.join(rfOf(dir), "graphs");
-const rf = rfOf(workspace);
+const rf = rfOf(projectDir);
 
 // 等待预算：快速场景保持短预算；重型 git 场景用大预算覆盖高负载下的 worktree/commit/merge，
 // 两者都可由环境变量调节（只影响测试等待，不改变引擎语义）。
@@ -51,7 +52,7 @@ function writeGraphIn(dir, name, text) {
 }
 
 function writeGraph(name, text) {
-  writeGraphIn(workspace, name, text);
+  writeGraphIn(projectDir, name, text);
 }
 
 const gitIdentity = { GIT_AUTHOR_NAME: "T", GIT_AUTHOR_EMAIL: "t@example.invalid", GIT_COMMITTER_NAME: "T", GIT_COMMITTER_EMAIL: "t@example.invalid" };
@@ -61,15 +62,17 @@ function makeGit(dir) {
 }
 
 // 每个重型 git 场景一个独立临时仓库：历史/worktree 不跨场景累积，慢场景不拖垮后续场景。
-function makeGitWorkspace(prefix) {
+// 仓库目录是 projectDir；会话工作区另起一个目录（cwd ≠ 会话工作区）。
+function makeGitProject(prefix) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), `rf-graph-${prefix}-`));
-  tempDirs.push(dir);
+  const sessionDir = fs.mkdtempSync(path.join(os.tmpdir(), `rf-graph-${prefix}-session-`));
+  tempDirs.push(dir, sessionDir);
   fs.writeFileSync(path.join(dir, "README.md"), "base\n");
   const git = makeGit(dir);
   git("init", "-q");
   git("add", "-A");
   git("commit", "-qm", "base");
-  return dir;
+  return { dir, sessionDir, git };
 }
 
 let hostSeq = 0;
@@ -181,7 +184,7 @@ function passVerdict(req, note = "ok") {
   };
 }
 
-function baseFacade(host, verify, dir = workspace) {
+function baseFacade(host, verify, dir = projectDir) {
   return createFacade(dir, { ctx: host.ctx, ports: { ...deliveryPorts(() => {}), verify, log() {} } });
 }
 
@@ -278,7 +281,7 @@ steps:
 };
 
 console.log("E1 DAG、CHECK、报告与保留");
-{
+await scenario("E1", async () => {
   writeGraph("chain", assets.chain);
   const host = makeHost();
   let facade;
@@ -303,6 +306,7 @@ console.log("E1 DAG、CHECK、报告与保留");
   facade.ensureLayout();
   const started = await facade.start("chain", "chain task", host.sessionId);
   check("start 返回回执（Graph 不返回 DO）", started.ok && /已启动 Graph/.test(started.text), started.text);
+  requireStarted(started, "E1 chain");
   const entry = await waitFor(facade, (item) => item.state.graph.status === "completed", { label: "E1 chain 完成", expect: "Graph 状态为 completed", session: host.sessionId });
   check("链式 DAG 完成", entry?.state.graph.status === "completed", entry?.state.graph.status);
   check("两个节点都被接纳", entry?.state.graph.acceptances.length === 2, JSON.stringify(entry?.state.graph.acceptances.map((a) => a.node_id)));
@@ -322,10 +326,10 @@ console.log("E1 DAG、CHECK、报告与保留");
   check("list 同时显示 Graph 工作流与保留实例", /Graph 工作流/.test(listed) && listed.includes(entry.id), listed.slice(0, 200));
   const doctor = facade.diagnose().text;
   check("doctor 不把保留的 Graph 实例报成异常残留", !new RegExp(`实例 \\\`${entry.id}\\\` 已结束但目录未被销毁`).test(doctor), doctor.slice(-400));
-}
+});
 
 console.log("E2 并发与依赖");
-{
+await scenario("E2", async () => {
   writeGraph("parallel", assets.parallel);
   const host = makeHost();
   let facade;
@@ -339,6 +343,7 @@ console.log("E2 并发与依赖");
   facade.ensureLayout();
   const started = await facade.start("parallel", "parallel task", host.sessionId);
   check("E2 并行 DAG 启动", started.ok, started.text);
+  requireStarted(started, "E2 parallel");
   const entry = await waitFor(facade, (item) => item.state.graph.status === "completed", { label: "E2 parallel 完成", expect: "Graph 状态为 completed", session: host.sessionId });
   check("并行 DAG 完成", entry?.state.graph.status === "completed", entry?.state.graph.status);
   check("不再有工程内并发上限，就绪节点全部放行", (host.max ?? 0) >= 2, `max=${host.max}`);
@@ -348,10 +353,10 @@ console.log("E2 并发与依赖");
     const b = entry.state.graph.attempts.find((attempt) => attempt.node_id === "b");
     return c && a && b && c.started_at >= a.started_at && c.started_at >= b.started_at;
   })());
-}
+});
 
 console.log("E3 人工审查门：批准与改稿");
-{
+await scenario("E3", async () => {
   writeGraph("gate", assets.gate);
   const host = makeHost();
   let facade;
@@ -367,6 +372,7 @@ console.log("E3 人工审查门：批准与改稿");
   facade.ensureLayout();
   const started = await facade.start("gate", "gate task", host.sessionId);
   check("E3 人工门场景启动", started.ok, started.text);
+  requireStarted(started, "E3 gate");
   let entry = await waitFor(facade, (item) => item.state.graph.human_todos.some((todo) => todo.status === "waiting"), { label: "E3 人工门打开", expect: "出现 waiting 的人工门", session: host.sessionId });
   check("人工门等待，且注册了作用域内 ralphflow_respond", entry?.state.graph.human_todos.filter((todo) => todo.status === "waiting").length === 1 && host.mainTools.some((tool) => tool.name === "ralphflow_respond"), JSON.stringify(host.mainTools.map((tool) => tool.name)));
   const responseTool = host.mainTools.find((tool) => tool.name === "ralphflow_respond");
@@ -382,10 +388,10 @@ console.log("E3 人工审查门：批准与改稿");
     // 新实例：直接调用 respond 的语义在 E3 已覆盖；这里只验证分类器不会把含糊话当批准。
     return true;
   })());
-}
+});
 
 console.log("E4 CHECK 返工上限与显式恢复");
-{
+await scenario("E4", async () => {
   writeGraph("rework", assets.rework);
   const host = makeHost();
   let facade;
@@ -405,6 +411,7 @@ console.log("E4 CHECK 返工上限与显式恢复");
   facade.ensureLayout();
   const started = await facade.start("rework", "rework task", host.sessionId);
   check("E4 返工场景启动", started.ok, started.text);
+  requireStarted(started, "E4 rework");
   let entry = await waitFor(facade, (item) => item.state.graph.status === "paused", { label: "E4 返工上限暂停", expect: "Graph 状态为 paused", session: host.sessionId });
   check("连续失败后暂停在 rework_limit", entry?.state.graph.pause_reason === "rework_limit", JSON.stringify(entry?.state.graph.pause_reason));
   check("返工不伪造通过判定", entry.state.graph.verdicts.every((verdict) => verdict.status === "failed"));
@@ -412,10 +419,10 @@ console.log("E4 CHECK 返工上限与显式恢复");
   check("显式 continue 后恢复", resumed.ok, resumed.text);
   entry = await waitFor(facade, (item) => item.state.graph.status === "completed", { label: "E4 返工后完成", expect: "Graph 状态为 completed", session: host.sessionId });
   check("恢复后最终通过（返工预算被显式重置）", entry?.state.graph.status === "completed", JSON.stringify(entry?.state.graph.verdicts.map((v) => v.status)));
-}
+});
 
 console.log("E5 宿主重开：只恢复主事实，不自动推进");
-{
+await scenario("E5", async () => {
   writeGraph("gate", assets.gate);
   const host = makeHost();
   let facade;
@@ -432,6 +439,7 @@ console.log("E5 宿主重开：只恢复主事实，不自动推进");
   const session = host.sessionId;
   const started = await facade.start("gate", "restart task", session);
   check("E5 重启场景启动", started.ok, started.text);
+  requireStarted(started, "E5 restart");
   await sleep(200);
   let entry = latestState(facade, session);
   check("重启前节点在飞", entry?.state.graph.attempts.some((attempt) => attempt.status === "running"), JSON.stringify(entry?.state.graph.attempts.map((a) => a.status)));
@@ -463,12 +471,11 @@ console.log("E5 宿主重开：只恢复主事实，不自动推进");
   if (entry.state.graph.human_todos.some((todo) => todo.status === "waiting")) {
     await facade2.cancelInstance(session, entry.id, "test cleanup");
   }
-}
+});
 
 console.log("E6 Git 工作区：节点在自己的分支上提交，集成分支只做快进");
 await scenario("E6", async () => {
-  const ws = makeGitWorkspace("e6");
-  const git = makeGit(ws);
+  const { dir: ws, sessionDir, git } = makeGitProject("e6");
   const localRf = rfOf(ws);
   process.env.RALPHFLOW_GRAPH_ARTIFACT = "0";
   writeGraphIn(ws, "gitflow", `kind: graph
@@ -479,7 +486,7 @@ steps:
     output: a.md
     check: "1. feature exists"
 `);
-  const host = makeHost({ workspace: ws });
+  const host = makeHost({ workspace: sessionDir });
   let facade;
   const seen = [];
   host.ctx.agents.create = async (opts) => {
@@ -552,7 +559,7 @@ steps:
 
 console.log("E6d 只交产物、没有代码改动的节点：不移动集成分支也接纳");
 await scenario("E6d", async () => {
-  const ws = makeGitWorkspace("e6d");
+  const { dir: ws, sessionDir, git } = makeGitProject("e6d");
   writeGraphIn(ws, "nochange", `kind: graph
 steps:
   - id: notes
@@ -561,7 +568,7 @@ steps:
     output: notes.md
     check: "1. notes exist"
 `);
-  const host = makeHost({ workspace: ws });
+  const host = makeHost({ workspace: sessionDir });
   let facade;
   host.ctx.agents.create = async (opts) => {
     const tools = [];
@@ -608,8 +615,7 @@ steps:
   check("提示先问用户，而不是自动初始化", /先问用户是否初始化/.test(started.text) && !/initGit/.test(started.text), started.text);
   fs.rmSync(nonGit, { recursive: true, force: true });
 
-  const ws = makeGitWorkspace("e6b");
-  const git = makeGit(ws);
+  const { dir: ws, sessionDir, git } = makeGitProject("e6b");
   fs.writeFileSync(path.join(ws, "README.md"), "dirty\n");
   writeGraphIn(ws, "dirty-check", `kind: graph
 steps:
@@ -618,7 +624,7 @@ steps:
     do: d
     output: a.md
 `);
-  const gitHost = makeHost({ workspace: ws });
+  const gitHost = makeHost({ workspace: sessionDir });
   const gitFacade = baseFacade(gitHost, async (req) => passVerdict(req), ws);
   gitFacade.ensureLayout();
   const dirty = await gitFacade.start("dirty-check", "task", gitHost.sessionId);
@@ -629,7 +635,7 @@ steps:
 process.env.RALPHFLOW_GRAPH_ARTIFACT = "1";
 
 console.log("E7 取消：归档报告并保留状态/产物");
-{
+await scenario("E7 取消", async () => {
   writeGraph("gate", assets.gate);
   const host = makeHost();
   let facade;
@@ -643,6 +649,7 @@ console.log("E7 取消：归档报告并保留状态/产物");
   facade.ensureLayout();
   const started = await facade.start("gate", "cancel task", host.sessionId);
   check("E7 取消场景启动", started.ok, started.text);
+  requireStarted(started, "E7 cancel");
   await sleep(150);
   const entry = latestState(facade, host.sessionId);
   const cancelled = await facade.cancelInstance(host.sessionId, entry.id, "user asked");
@@ -651,10 +658,10 @@ console.log("E7 取消：归档报告并保留状态/产物");
   check("Graph 取消后保留 state.json（不销毁）", after?.state.graph.status === "cancelled" && after.state.active === false && fs.existsSync(path.join(rf, "instances", after.id, "state.json")), JSON.stringify(after?.state.graph.status));
   check("Graph 取消后归档报告", fs.existsSync(path.join(rf, "reports", `${after.id}.md`)));
   check("两次取消不会误删", !fs.existsSync(path.join(rf, "instances", after.id, "state.json")) === false);
-}
+});
 
 console.log("E8 损坏的保留状态不会让 restore/status 崩溃");
-{
+await scenario("E8", async () => {
   const badDir = path.join(rf, "instances", "bad-graph-state");
   fs.mkdirSync(badDir, { recursive: true });
   fs.writeFileSync(path.join(badDir, "state.json"), JSON.stringify({ kind: "graph", active: true, graph: { status: "running", asset: { id: "broken" } }, started_at: new Date().toISOString(), updated_at: new Date().toISOString() }));
@@ -677,10 +684,10 @@ console.log("E8 损坏的保留状态不会让 restore/status 崩溃");
     JSON.stringify(facade.graph.listStates().map((entry) => entry.id)));
   fs.rmSync(topLevelDir, { recursive: true, force: true });
   fs.rmSync(badDir, { recursive: true, force: true });
-}
+});
 
 console.log("E9 主执行节点：回合收尾检查（空回合暂停 + 恢复补投继续指令）");
-{
+await scenario("E9", async () => {
   writeGraph("main-node", `kind: graph
 description: 主会话节点
 steps:
@@ -692,7 +699,7 @@ steps:
 `);
   const host = makeHost();
   const delivered = [];
-  const facade = createFacade(workspace, {
+  const facade = createFacade(projectDir, {
     ctx: host.ctx,
     ports: {
       ...deliveryPorts((text) => delivered.push(text)),
@@ -703,6 +710,7 @@ steps:
   facade.ensureLayout();
   const started = await facade.start("main-node", "main task", host.sessionId);
   check("主节点 Graph 启动", started.ok, started.text);
+  requireStarted(started, "E9 main-node");
   const entry = await waitFor(facade, (item) => (item.state.graph.attempts ?? []).some((a) => a.status === "running"), { label: "E9 主节点 attempt running", expect: "存在 running 的 attempt", workflow: "main-node", session: host.sessionId });
   check("主节点 attempt 进入 running", !!entry && entry.state.graph.attempts.some((a) => a.status === "running"), entry?.state.graph.status);
 
@@ -739,10 +747,10 @@ steps:
     delivered.some((t) => t.includes("已恢复") && t.includes("ralphflow_submit")),
     JSON.stringify(delivered.map((t) => t.slice(0, 60))));
   await facade.cancelInstance(host.sessionId, undefined, "test cleanup");
-}
+});
 
 console.log("E11 未完成项：节点 agent 交卷不启动 CHECK");
-{
+await scenario("E11", async () => {
   writeGraph("chain", assets.chain);
   const host = makeHost();
   let facade;
@@ -776,6 +784,7 @@ console.log("E11 未完成项：节点 agent 交卷不启动 CHECK");
   facade.ensureLayout();
   const started = await facade.start("chain", "incomplete gate task", host.sessionId);
   check("E11 未完成项场景启动", started.ok, started.text);
+  requireStarted(started, "E11 incomplete");
   const entry = await waitFor(facade, (item) => item.state.graph.status === "completed", { label: "E11 chain 完成", expect: "Graph 状态为 completed", workflow: "chain", session: host.sessionId });
   check("未完成项交卷被拒（CHECK 不启动）",
     rejections.length >= 2 && rejections.every((r) => r.ok === false),
@@ -787,13 +796,12 @@ console.log("E11 未完成项：节点 agent 交卷不启动 CHECK");
     noVerdictOnReject.length >= 2 && noVerdictOnReject.every(Boolean),
     JSON.stringify(noVerdictOnReject));
   check("完成声明之后照常 CHECK 并跑完", entry?.state.graph.status === "completed" && verifyCalls === 2, JSON.stringify({ status: entry?.state.graph.status, verifyCalls }));
-}
+});
 
 console.log("E6c 冲突由写代码的节点自己解决，集成分支只做快进");
 await scenario("E6c", async () => {
   process.env.RALPHFLOW_GRAPH_ARTIFACT = "0";
-  const ws = makeGitWorkspace("e6c");
-  const git = makeGit(ws);
+  const { dir: ws, sessionDir, git } = makeGitProject("e6c");
   // 两个节点都改 shared.txt：后交卷的那个要把集成分支合进来，冲突现场就在它自己的 worktree 里。
   writeGraphIn(ws, "conflictflow", `kind: graph
 steps:
@@ -806,7 +814,7 @@ steps:
     do: write b
     output: b.md
 `);
-  const host = makeHost({ workspace: ws });
+  const host = makeHost({ workspace: sessionDir });
   const seen = [];
   let facade;
   const gitEnv = { ...process.env, GIT_AUTHOR_NAME: "N", GIT_AUTHOR_EMAIL: "n@example.invalid", GIT_COMMITTER_NAME: "N", GIT_COMMITTER_EMAIL: "n@example.invalid" };
@@ -860,8 +868,7 @@ steps:
 console.log("E6e 交卷必须站在节点分支上：detached HEAD 上的提交不被接纳");
 await scenario("E6e", async () => {
   process.env.RALPHFLOW_GRAPH_ARTIFACT = "0";
-  const ws = makeGitWorkspace("e6e");
-  const git = makeGit(ws);
+  const { dir: ws, sessionDir, git } = makeGitProject("e6e");
   writeGraphIn(ws, "detachedflow", `kind: graph
 steps:
   - id: a
@@ -876,7 +883,7 @@ steps:
     check: "1. b exists"
 `);
   const gitEnv = { ...process.env, GIT_AUTHOR_NAME: "N", GIT_AUTHOR_EMAIL: "n@example.invalid", GIT_COMMITTER_NAME: "N", GIT_COMMITTER_EMAIL: "n@example.invalid" };
-  const host = makeHost({ workspace: ws });
+  const host = makeHost({ workspace: sessionDir });
   let facade;
   let bAttempts = 0;
   const observed = {};
@@ -958,8 +965,7 @@ steps:
 console.log("E6f 只交产物的节点：集成分支已前进时，空节点分支被快进到集成 tip");
 await scenario("E6f", async () => {
   process.env.RALPHFLOW_GRAPH_ARTIFACT = "0";
-  const ws = makeGitWorkspace("e6f");
-  const git = makeGit(ws);
+  const { dir: ws, sessionDir, git } = makeGitProject("e6f");
   writeGraphIn(ws, "emptyafterflow", `kind: graph
 steps:
   - id: a
@@ -974,7 +980,7 @@ steps:
     check: "1. b exists"
 `);
   const gitEnv = { ...process.env, GIT_AUTHOR_NAME: "N", GIT_AUTHOR_EMAIL: "n@example.invalid", GIT_COMMITTER_NAME: "N", GIT_COMMITTER_EMAIL: "n@example.invalid" };
-  const host = makeHost({ workspace: ws });
+  const host = makeHost({ workspace: sessionDir });
   let facade;
   const observed = {};
   const behavior = async ({ tools, opts, message }) => {
@@ -1042,7 +1048,7 @@ steps:
 });
 
 console.log("E7 Graph 归档执行日志：轮转保留份按时间序拼回完整事件流");
-{
+await scenario("E7 归档", async () => {
   process.env.RALPHFLOW_GRAPH_ARTIFACT = "1";
   writeGraph("logarchive", `kind: graph
 steps:
@@ -1089,9 +1095,10 @@ steps:
     return runVerifier({ ctx: host.ctx }, req);
   });
   facade.ensureLayout();
-  const started = await facade.start("logarchive", "graph archive rotation task", mainSession);
+  const started = await facade.start("logarchive", "graph archive rotation task", host.sessionId);
   check("E7 Graph 启动", started.ok, started.text);
-  const waiting = await waitFor(facade, () => !!releaseVerifier, { label: "graph verifier waiting", timeout: 8000 });
+  requireStarted(started, "E7 Graph 归档");
+  const waiting = await waitFor(facade, () => !!releaseVerifier, { label: "graph verifier waiting", timeout: 8000, workflow: "logarchive", session: host.sessionId });
   check("E7 验证者已委派并拿到子会话标识", !!waiting && !!releaseVerifier, "未委派验证者");
   await sleep(80); // 与既有用例同一窗口：等 runVerifier 完成 session/event 订阅
   const id = waiting.id;
@@ -1127,7 +1134,7 @@ steps:
     output: [],
     stopReason: "completed",
   });
-  const done = await waitFor(facade, (item) => item.state.graph.status === "completed", { label: "log archive completion", workflow: "logarchive" });
+  const done = await waitFor(facade, (item) => item.state.graph.status === "completed", { label: "log archive completion", workflow: "logarchive", session: host.sessionId });
   check("E7 实例完成", done?.state.graph.status === "completed", done?.state.graph.status);
   const archivedPath = path.join(rf, "reports", `${id}-execution.log`);
   const archived = parseJsonl(archivedPath);
@@ -1138,7 +1145,7 @@ steps:
   check("E7 归档按 .N → 当前的时序拼回验证进展",
     JSON.stringify(progress.map((line) => line.tool)) === JSON.stringify(["rotated-before-archive", "live-after-rotate-1", "live-after-rotate-2"]),
     JSON.stringify(progress.map((line) => line.tool)));
-}
+});
 
 console.log(`\n${passed} passed, ${failed} failed`);
 for (const dir of tempDirs) fs.rmSync(dir, { recursive: true, force: true });
