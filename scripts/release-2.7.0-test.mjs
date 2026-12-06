@@ -114,6 +114,8 @@ check("发布说明列出关键字段与精简元数据约束", ["checkIndex", "
 check("发布说明给出向后兼容结论", /无破坏性变更|向后兼容/.test(notes));
 check("发布说明给出下游 ralph-AFK 精确升锁版本", /ralph-AFK/.test(notes) && notes.includes(VERSION));
 check("发布说明给出发布后版本校验命令", notes.includes(`npm view ralphflow-dsh@${VERSION} version`));
+check("发布说明如实列出 2.6.0 以来的运行期变更（含归档拼回保留份）", /自 v2\.6\.0 以来的运行期变更/.test(notes) && /归档/.test(notes) && /(拼回|轮转保留份)/.test(notes));
+check("发布说明不再声称本版本仅提升版本或归档机制未变", !/仅提升包版本/.test(notes) && !/归档机制未变/.test(notes));
 check("发布说明可从文档入口找到", readText("docs/README.md").includes("releases/v2.7.0.md"));
 
 // ── 5. 发布包由构建产物组成且包含本能力 ──────────────────────────────────────
