@@ -158,8 +158,34 @@
 | `reset_surface` / `reset_surface_skipped` / `reset_skipped_first_step` | 上下文重置落地 / 放弃 / 首步结构上无法重置 |
 | `adopted` / `interrupted` / `orphan_delegation_recovered` | 接管实例 / 属主心跳失联标中断 / 验证失败后按孤儿兜底重派 |
 | `verifier_prompt` / `verifier_result` | 验证者提示词与判定的原文快照 |
+| `verifier_progress` | 验证子会话的真实推进边界（`step_start` / `tool_call` / `tool_result` / `step_end`）；只记精简元数据，见下 |
 
 > 另有诊断级事件（`state_write_failed`、`report_archive_failed`、`instance_dir_not_removed`、`deliver_failed`、`reset_surface_failed` 等）只写插件日志端口，用于排查，不改变推进判定。完整清单见[设计文档](v2/design.md)。
+
+### verifier_progress（验证期进展）
+
+独立验证者运行期间，验证子会话每跨过一个**真实推进边界**，执行日志就追加一条 `verifier_progress`：
+
+```jsonl
+{"ts":"2026-12-06T01:23:45.000Z","level":"info","event":"verifier_progress","instId":"loop-mudrr90d-xd5d","step":"loop","checkIndex":0,"childId":"child-ab12","kind":"tool_call","turn":3,"stepNumber":12,"tool":"bash"}
+{"ts":"2026-12-06T01:23:46.000Z","level":"info","event":"verifier_progress","instId":"loop-mudrr90d-xd5d","step":"loop","checkIndex":0,"childId":"child-ab12","kind":"tool_result","turn":3,"stepNumber":12,"isError":false}
+```
+
+它服务两类读者：无头宿主拿它当验证期的**真实活性信号**——事件由验证子会话的 `session/event` 驱动，不是定时器心跳，验证者真卡死时不会产生假活；排障人员拿它定位验证耗时停在哪个步骤或工具。Graph 节点验证额外带 `node` / `attempt`，与 Flow 步骤轨迹区分。
+
+| 字段 | 出现条件 | 说明 |
+|------|----------|------|
+| `step` | 始终 | Flow 步骤标识；Graph 节点验证时与 `node` 同值 |
+| `node` / `attempt` | 仅 Graph | 节点标识与 attempt 标识 |
+| `checkIndex` | 始终 | 本步骤/节点内的检查序号（多验证者投票时即票号） |
+| `childId` | 始终 | 验证子会话标识，用于把进展归属到唯一一次验证 |
+| `kind` | 始终 | `step_start` / `tool_call` / `tool_result` / `step_end` |
+| `turn` | 事件带数字时 | 验证子会话的回合序号 |
+| `stepNumber` | 事件带数字时 | 验证子会话内的步骤序号 |
+| `tool` | 仅 `tool_call` | 工具名 |
+| `isError` | 仅 `tool_result` | 工具结果的布尔错误位 |
+
+**只记录精简元数据**：不落盘工具输出与推理正文，也不记录工具入参全文、思考正文或提示词文本；`tool_result` 只留 `isError` 布尔位。白名单外的事件（如 `assistant/attempt`）一律不写，避免验证输出把日志瞬间撑到轮转。写入沿用既有执行日志不变量：写失败只告警、不改变判定，`state.json` 不因它新增字段；轮转后继续写入新文件，归档时与保留份一起拼回完整轨迹（见[工作原理 → 日志](how-it-works.md#日志)）。
 
 ### 查看日志
 
