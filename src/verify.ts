@@ -468,6 +468,84 @@ function logSafe(req: VerifyRequest, level: "info" | "warn" | "error", event: st
   try { req.logEvent?.(level, event, extra); } catch {}
 }
 
+/** `session/event` 的最小事件面：只取本功能需要的字段，其余一概不碰。 */
+interface SessionEventSource {
+  on?(name: string, listener: (session: { id?: unknown } | undefined, event: { type?: unknown; data?: unknown } | undefined) => void): (() => unknown) | void;
+}
+
+/** 验证子会话真实推进边界 → 精简 kind；白名单外一律不落盘。 */
+const VERIFIER_PROGRESS_KINDS: Record<string, string> = {
+  "step/start": "step_start",
+  "tool/call": "tool_call",
+  "tool/result": "tool_result",
+  "step/end": "step_end",
+};
+
+function recordOf(value: unknown): Record<string, unknown> | undefined {
+  return value && typeof value === "object" && !Array.isArray(value) ? value as Record<string, unknown> : undefined;
+}
+
+/** 从子会话启动回执取标识：0.2.1-rc.2+ 是 `childId`，旧版 `start` 返回 `id`。 */
+function childIdOf(run: unknown): string | undefined {
+  const record = recordOf(run);
+  for (const key of ["childId", "id"]) {
+    const value = record?.[key];
+    if (typeof value === "string" && value.trim()) return value;
+  }
+  return undefined;
+}
+
+/**
+ * 订阅验证子会话的 `session/event`，把四类真实推进边界写成 `verifier_progress`。
+ *
+ * 只按**精确的子会话标识**过滤；载荷只从事件取轻量元数据，工具入参/输出正文/思考/
+ * 提示词绝不进入日志（T1 与日志体积约束）。注册、单条解析与写日志失败都静默降级，
+ * 返回的注销函数由调用方在 `finally` 中无条件调用。
+ *
+ * **归属只取请求事实**：Flow 步骤用 `req.step.id` + `req.checkIndex`，Graph 节点额外用
+ * `req.graph` 的 `nodeId` / `attemptId`。验证委派模块不猜实例或节点身份，也不从别处
+ * 复制标识；这些键只出现在日志载荷里，不进 `state.json`、提示词或判定规则。
+ */
+function subscribeVerifierProgress(ctx: Context, req: VerifyRequest, childId: string): () => void {
+  const source = ctx as unknown as SessionEventSource;
+  const on = source.on;
+  if (typeof on !== "function") return () => {};
+  let off: (() => unknown) | void;
+  try {
+    off = on.call(ctx, "session/event", (session, event) => {
+      try {
+        const sessionId = recordOf(session)?.id;
+        if (sessionId !== childId) return;
+        const kind = VERIFIER_PROGRESS_KINDS[String(recordOf(event)?.type)];
+        if (!kind) return;
+        const data = recordOf(recordOf(event)?.data);
+        const graph = req.graph;
+        const extra: Record<string, unknown> = {
+          step: graph?.nodeId ?? req.step.id,
+          // Graph 轨迹要与 Flow 步骤轨迹区分开：节点与 attempt 是请求携带的事实，
+          // 同名键与 Graph 引擎既有日志口径一致（node / attempt），不另立第二套标识。
+          ...(graph ? { node: graph.nodeId, attempt: graph.attemptId } : {}),
+          checkIndex: req.checkIndex,
+          childId,
+          kind,
+        };
+        if (typeof data?.turn === "number") extra.turn = data.turn;
+        if (typeof data?.step === "number") extra.stepNumber = data.step;
+        if (kind === "tool_call" && typeof data?.name === "string" && data.name) extra.tool = data.name;
+        if (kind === "tool_result") {
+          // 只留布尔错误位；工具结果正文与 error.reason 都不进入记录。
+          const flag = recordOf(data?.message)?.isError ?? data?.isError;
+          extra.isError = flag === true;
+        }
+        req.logEvent?.("info", "verifier_progress", extra);
+      } catch {}
+    });
+  } catch {
+    return () => {};
+  }
+  return () => { try { off?.(); } catch {} };
+}
+
 /** 委派一个独立验证者并返回判定（T1 的唯一入口，由引擎调用） */
 /**
  * 宿主子代理池满时是 **fail-fast**（`ACTIVATION_LIMIT_REACHED`），不是排队。
@@ -543,6 +621,7 @@ export async function runVerifier(deps: VerifyDeps, req: VerifyRequest): Promise
   // 自造超时反而会与宿主契约脱节（见 docs/v2/hardening-brief.md 要求 1）。
 
   let run: any;
+  let unsubscribe = (): void => {};
   try {
     // §3.2 可复盘证据之一：**发给验证者的提示词原文**（不截断）。
     // 这正是排查「验证者为什么判错」唯一有效的东西——提示词被截断，日志就等于没有。
@@ -643,6 +722,10 @@ export async function runVerifier(deps: VerifyDeps, req: VerifyRequest): Promise
       if (Object.keys(agentOptions).length > 0) startReq.agentOptions = agentOptions;
       run = await startWaitingForSlot(req.signal, () => start(name, startReq));
     }
+    // 拿到子会话标识之后、等待判定之前订阅；正常完成、抛错、取消都会在 finally 注销。
+    let verifierChildId: string | undefined;
+    try { verifierChildId = childIdOf(run); } catch {}
+    if (verifierChildId) unsubscribe = subscribeVerifierProgress(ctx, req, verifierChildId);
     // 原生等待：与 dsh-tool-subagent（宿主自己的委派工具）同款 —— 直接 await run.result，
     // 由宿主决定子代理何时结束。取消仍经 req.signal 传下去（dsh 的取消契约）。
     const settled = await run.result;
@@ -674,5 +757,8 @@ export async function runVerifier(deps: VerifyDeps, req: VerifyRequest): Promise
         ? { agent_id: String((run as { id?: unknown; childId?: unknown }).id ?? (run as { childId?: unknown }).childId) }
         : {}),
     };
+  } finally {
+    // 无条件注销：正常返回、委派抛错、AbortSignal 中止都走这一条。
+    unsubscribe();
   }
 }
