@@ -1661,6 +1661,11 @@ export function createEngine(projectDir: string, ports: EnginePorts, runtime: Ru
   /**
    * 归档执行日志副本到 `<reports>/<id>-execution.log`（§3.1）。
    *
+   * 运行期日志会轮转，归档必须按时间序把**保留份 `.N` → 当前文件**拼回一份完整事件流；
+   * 只拷当前文件会让轮转前的验证轨迹（例如 `verifier_progress`）在归档后消失。
+   * 保留份不存在就跳过（首轮/未轮转是常态）；拼回的边界天然落在行尾 —— 每次 append 都以
+   * `\n` 收尾，因此跨文件拼接不会制造半行。
+   *
    * **失败只告警、不阻塞销毁**：报告才是主事实，日志是辅助证据，不能因为辅助证据写不出来
    * 就把实例卡住。「报告归档失败 → 不销毁」那条不变量一字不动，见 {@link destroyInstance}。
    */
@@ -1670,7 +1675,14 @@ export function createEngine(projectDir: string, ports: EnginePorts, runtime: Ru
       if (!fs.existsSync(src)) return null;
       fs.mkdirSync(reportsDir, { recursive: true });
       const dst = archivedLogOf(instId);
-      fs.copyFileSync(src, dst);
+      const chunks: string[] = [];
+      for (let i = MAX_LOG_ROTATIONS; i >= 1; i--) {
+        const rotated = `${src}.${i}`;
+        if (!fs.existsSync(rotated)) continue;
+        chunks.push(fs.readFileSync(rotated, "utf-8"));
+      }
+      chunks.push(fs.readFileSync(src, "utf-8"));
+      fs.writeFileSync(dst, chunks.join(""), "utf-8");
       return dst;
     } catch (e) {
       logToPort("warn", "execution_log_archive_failed", { instId, error: msg(e) });
