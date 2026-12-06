@@ -320,8 +320,11 @@ check_voting 条目 model  >  步骤 check_model  >  全局 adversarial_check.mo
 {"ts":"...","level":"info","event":"step_start","instId":"loop-...-ab12","step":"loop"}
 {"ts":"...","level":"info","event":"do_submitted","instId":"loop-...-ab12","step":"loop"}
 {"ts":"...","level":"info","event":"verdict_passed","instId":"loop-...-ab12","step":"loop"}
+{"ts":"...","level":"info","event":"verifier_progress","instId":"loop-...-ab12","step":"loop","checkIndex":0,"childId":"child-ab12","kind":"tool_call","turn":3,"stepNumber":12,"tool":"bash"}
 {"ts":"...","level":"info","event":"complete","instId":"loop-...-ab12"}
 ```
+
+验证期间另有 `verifier_progress` 精简进展行（`kind` ∈ `step_start` / `tool_call` / `tool_result` / `step_end`）：它由验证子会话的真实事件驱动，供无头宿主辨别「验证者仍在工作」；**只记元数据，不落盘工具输出与推理正文**。字段与约束见[命令参考 → verifier_progress（验证期进展）](commands.md#verifier_progress验证期进展)。
 
 日志是 append-only 的**文件事实**，不是状态——`state.json` 一个字节都不因它改变。事件清单见[命令参考 → 事件一览](commands.md#事件一览)。
 

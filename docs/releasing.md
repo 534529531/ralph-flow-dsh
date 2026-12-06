@@ -13,6 +13,8 @@
 gh workflow run release.yml -f bump=minor
 ```
 
+版本对应的发布说明写在 `docs/releases/v<版本>.md`（本次：[v2.7.0](releases/v2.7.0.md)）。它包含新增能力、兼容性结论与下游升锁版本，发版前先提交；GitHub Release 正文可引用这份说明。
+
 它依次做三件事：
 
 | 作业 | 做什么 |
