@@ -12,6 +12,7 @@ import path from "node:path";
 import { execFileSync } from "node:child_process";
 import { createFacade } from "../lib/facade.js";
 import { ensureNodeWorktree } from "../lib/graph/workspace.js";
+import { runVerifier } from "../lib/verify.js";
 import { deliveryPorts } from "./helpers/ports.mjs";
 
 let passed = 0;
@@ -923,6 +924,105 @@ steps:
   })());
   check("快进空分支记入 history", entry.state.history.some((item) => item.event === "node_branch_aligned" && item.step === "b"),
     JSON.stringify(entry.state.history.filter((item) => item.event === "node_branch_aligned")));
+}
+
+console.log("E7 Graph 归档执行日志：轮转保留份按时间序拼回完整事件流");
+{
+  process.env.RALPHFLOW_GRAPH_ARTIFACT = "1";
+  writeGraph("logarchive", `kind: graph
+steps:
+  - id: a
+    desc: A
+    do: do a
+    output: a.md
+    check: "1. a is done"
+`);
+  const host = makeHost();
+  const childId = "child-graph-archive";
+  let releaseVerifier;
+  // runVerifier 只经 `ctx.subagents` 与 `ctx.on("session/event")` 两个公开面取事实。
+  const listeners = new Map();
+  host.ctx.on = (name, listener) => {
+    const set = listeners.get(name) ?? new Set();
+    set.add(listener);
+    listeners.set(name, set);
+    return () => set.delete(listener);
+  };
+  const emit = (name, session, event) => {
+    for (const listener of [...(listeners.get(name) ?? [])]) listener(session, event);
+  };
+  host.ctx.subagents = {
+    getProvider: () => ({ capabilities: { outputSchema: true, agentPreset: true }, inheritsParentContext: false }),
+    startActivation: async () => ({ childId, result: new Promise((resolve) => { releaseVerifier = resolve; }) }),
+  };
+  let facade;
+  let criteria = [];
+  host.ctx.agents.create = async (opts) => {
+    const tools = [];
+    opts.setup?.({ tools: { register(definition) { tools.push(definition); return () => {}; }, restrict() {}, get() { return undefined; } } });
+    const agent = {
+      id: opts.sessionId,
+      session: { id: opts.sessionId, header: { cwd: opts.meta?.cwd }, append() {} },
+      followup() { host.behaviorPending = submitBehavior({ tools, agent }, facade); },
+      async whenIdle() { await host.behaviorPending; await sleep(30); },
+    };
+    host.agents.set(opts.sessionId, agent);
+    return { agent, dispose: async () => {} };
+  };
+  facade = baseFacade(host, (req) => {
+    criteria = req.graph?.criteria ?? [];
+    return runVerifier({ ctx: host.ctx }, req);
+  });
+  facade.ensureLayout();
+  const started = await facade.start("logarchive", "graph archive rotation task", mainSession);
+  check("E7 Graph 启动", started.ok, started.text);
+  const waiting = await waitFor(facade, () => !!releaseVerifier, { label: "graph verifier waiting", timeout: 8000 });
+  check("E7 验证者已委派并拿到子会话标识", !!waiting && !!releaseVerifier, "未委派验证者");
+  await sleep(80); // 与既有用例同一窗口：等 runVerifier 完成 session/event 订阅
+  const id = waiting.id;
+  const instLog = path.join(rf, "instances", id, "execution.log");
+  const parseJsonl = (file) => {
+    if (!fs.existsSync(file)) return { exists: false, lines: [], bad: "(缺文件)" };
+    const out = { exists: true, lines: [], bad: null };
+    for (const line of fs.readFileSync(file, "utf-8").split("\n")) {
+      if (!line.trim()) continue;
+      try { out.lines.push(JSON.parse(line)); }
+      catch (error) { out.bad = `${line.slice(0, 80)} :: ${error.message}`; }
+    }
+    return out;
+  };
+  // 预置一份轮转保留份：真实轮转会把 `.1` 挤到 `.2`，归档若只看当前文件就会丢掉这一行。
+  fs.writeFileSync(`${instLog}.1`, `${JSON.stringify({ ts: new Date().toISOString(), level: "info", event: "verifier_progress", instId: id, step: "a", checkIndex: 0, childId, kind: "tool_call", tool: "rotated-before-archive" })}\n`);
+  // Graph 的单文件上限是固定 10 MB（不改生产阈值）：写满当前文件，让下一次写入触发真实轮转。
+  fs.appendFileSync(instLog, `${JSON.stringify({ ts: new Date().toISOString(), level: "info", event: "filler", instId: id, pad: "x".repeat(10 * 1024 * 1024 + 1024) })}\n`);
+  for (const tool of ["live-after-rotate-1", "live-after-rotate-2"]) {
+    emit("session/event", { id: childId }, { type: "tool/call", data: { turn: 1, step: 1, name: tool }, seq: 1, time: Date.now() });
+  }
+  check("E7 真实轮转把保留份挤到 .2、当前文件滚到 .1", fs.existsSync(`${instLog}.1`) && fs.existsSync(`${instLog}.2`),
+    JSON.stringify({ has1: fs.existsSync(`${instLog}.1`), has2: fs.existsSync(`${instLog}.2`) }));
+  check("E7 当前执行日志大小回落到上限以下",
+    fs.existsSync(instLog) && fs.statSync(instLog).size < 10 * 1024 * 1024,
+    `size=${fs.existsSync(instLog) ? fs.statSync(instLog).size : -1}`);
+  releaseVerifier({
+    structured: {
+      passed: true,
+      reason: "archive-ok",
+      evidence: criteria.map((criterion) => ({ criterion, passed: true, evidence: "observed" })),
+    },
+    output: [],
+    stopReason: "completed",
+  });
+  const done = await waitFor(facade, (item) => item.state.graph.status === "completed", { label: "log archive completion", workflow: "logarchive" });
+  check("E7 实例完成", done?.state.graph.status === "completed", done?.state.graph.status);
+  const archivedPath = path.join(rf, "reports", `${id}-execution.log`);
+  const archived = parseJsonl(archivedPath);
+  check("E7 归档执行日志存在且每行都可 JSON.parse（无半行）", archived.exists && archived.bad === null, archived.bad ?? "");
+  const progress = archived.lines.filter((line) => line.event === "verifier_progress");
+  check("E7 归档包含轮转前的验证进展（不只看当前文件）",
+    progress.some((line) => line.tool === "rotated-before-archive"), JSON.stringify(progress.map((line) => line.tool)));
+  check("E7 归档按 .N → 当前的时序拼回验证进展",
+    JSON.stringify(progress.map((line) => line.tool)) === JSON.stringify(["rotated-before-archive", "live-after-rotate-1", "live-after-rotate-2"]),
+    JSON.stringify(progress.map((line) => line.tool)));
 }
 
 console.log(`\n${passed} passed, ${failed} failed`);
