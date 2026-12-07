@@ -6,8 +6,8 @@
  * 私有辅助函数。
  *
  * 覆盖：
- *   P1 Graph 节点 CHECK 的进展记录从 `VerifyRequest.graph` 带出节点与 attempt 标识；
- *      Flow 步骤记录不带这两个键（两类工作流轨迹可区分）；
+ *   P1 工作流步骤验证只有一种提示词与一种进展归属：记录只带步骤、检查序号、子会话标识与
+ *      事件种类，任何事件与判定都不再带节点 / 尝试标识或逐条证据；
  *   P2 两票并发投票：交错派发的子会话事件各带自己的检查序号与子会话标识，
  *      无串台、无丢行，日志顺序与派发顺序一致；
  *   P3 投票验证与另一实例验证同进程并发：各实例执行日志只含本实例验证子会话；
@@ -90,65 +90,36 @@ const flowReq = (signal, logEvent) => ({
   signal,
   ...(logEvent ? { logEvent } : {}),
 });
-const graphReq = (signal, logEvent, { nodeId = "node-a", attemptId = "attempt-7", checkIndex = 0, childIdLabel = "" } = {}) => ({
-  instId: "t-graph",
-  step: { id: nodeId, do: "执行节点", check: "核对节点产物", on_pass: "done" },
-  workflow: { name: "graph-attribution-probe", steps: [], manual_step: [] },
-  userTask: `验证归属验收${childIdLabel}`,
-  checkIndex,
-  artifactsRelDir: `.dsh/ralph-flow/artifacts/t-graph/nodes/${nodeId}/${attemptId}`,
-  signal,
-  ...(logEvent ? { logEvent } : {}),
-  graph: {
-    nodeId,
-    attemptId,
-    doInstruction: "执行节点",
-    artifact: { path: "artifacts/node-a.md", sha256: "0".repeat(64), size: 12 },
-    inputs: [],
-    criteriaText: "1. 产物真实存在",
-    criteria: ["产物真实存在"],
-    checkMode: "custom",
-    checkVersion: "sha256:" + "0".repeat(64),
-  },
-});
-
-console.log("P1 Graph 进展带节点与 attempt 标识；Flow 记录不带（两类轨迹可区分）");
+console.log("P1 工作流步骤验证只有一种提示词与一种进展归属");
 {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "rf-attr-p1-"));
-  const graphFile = path.join(dir, "graph.log");
-  const graph = pendingContext("child-graph");
-  const graphRunning = runVerifier({ ctx: graph.ctx }, graphReq(new AbortController().signal, fileLogger(graphFile)));
-  check("Graph 用例：验证确已启动并停在等待判定窗口", await waitFor(() => !!graph.release), "委派未发生");
-  await sleep(30); // 让「拿到回执 → 订阅事件」这段同步接线先跑完，再派发事件。
-  graph.ctx.emit("session/event", session("child-graph"), ev("step/start", { turn: 1, step: 1 }));
-  const graphPs = progressOf(parseJsonl(graphFile));
-  check("Graph 记录带 node 标识", graphPs[0]?.node === "node-a", JSON.stringify(graphPs[0]));
-  check("Graph 记录带 attempt 标识", graphPs[0]?.attempt === "attempt-7", JSON.stringify(graphPs[0]));
-  check("Graph 记录仍带步骤/节点、检查序号与子会话标识",
-    graphPs[0]?.step === "node-a" && graphPs[0]?.checkIndex === 0 && graphPs[0]?.childId === "child-graph",
-    JSON.stringify(graphPs[0]));
-  graph.release({
-    structured: { passed: true, reason: "graph-ok", evidence: [{ criterion: "产物真实存在", passed: true, evidence: "已读产物" }] },
-    output: [], stopReason: "completed",
-  });
-  const graphVerdict = await graphRunning;
-  check("Graph 判定不受进展记录影响", graphVerdict.status === "passed" && graphVerdict.reason === "graph-ok", JSON.stringify(graphVerdict));
-
   const flowFile = path.join(dir, "flow.log");
   const flow = pendingContext("child-flow");
   const flowRunning = runVerifier({ ctx: flow.ctx }, flowReq(new AbortController().signal, fileLogger(flowFile)));
-  check("Flow 用例：验证确已启动并停在等待判定窗口", await waitFor(() => !!flow.release), "委派未发生");
-  await sleep(30);
-  flow.ctx.emit("session/event", session("child-flow"), ev("tool/call", { turn: 1, step: 1, name: "read" }));
-  const flowPs = progressOf(parseJsonl(flowFile));
-  check("Flow 记录不带 node / attempt 键", flowPs[0] && !("node" in flowPs[0]) && !("attempt" in flowPs[0]),
-    JSON.stringify(flowPs[0]));
-  check("Flow 记录仍带步骤、检查序号与子会话标识",
-    flowPs[0]?.step === "work" && flowPs[0]?.checkIndex === 0 && flowPs[0]?.childId === "child-flow",
-    JSON.stringify(flowPs[0]));
-  flow.release({ structured: { passed: true, reason: "flow-ok" }, output: [], stopReason: "completed" });
-  const flowVerdict = await flowRunning;
-  check("Flow 判定不受进展记录影响", flowVerdict.status === "passed" && flowVerdict.reason === "flow-ok", JSON.stringify(flowVerdict));
+  check("验证确已启动并停在等待判定窗口", await waitFor(() => !!flow.release), "委派未发生");
+  await sleep(30); // 让「拿到回执 → 订阅事件」这段同步接线先跑完，再派发事件。
+  flow.ctx.emit("session/event", session("child-flow"), ev("step/start", { turn: 1, step: 1 }));
+  const lines = parseJsonl(flowFile).lines;
+  const ps = progressOf({ lines });
+  check("进展记录不带 node / attempt 键", ps[0] && !("node" in ps[0]) && !("attempt" in ps[0]), JSON.stringify(ps[0]));
+  check("进展记录仍带步骤、检查序号、子会话标识与事件种类",
+    ps[0]?.step === "work" && ps[0]?.checkIndex === 0 && ps[0]?.childId === "child-flow" && ps[0]?.kind === "step_start",
+    JSON.stringify(ps[0]));
+  check("进展记录保留可用的轮次 / 步骤序号元数据",
+    ps[0]?.turn === 1 && ps[0]?.stepNumber === 1, JSON.stringify(ps[0]));
+  const prompt = lines.find((line) => line.event === "verifier_prompt");
+  check("验证提示词只有工作流步骤一种形态",
+    !!prompt && String(prompt.prompt).includes("## 本步上下文") && String(prompt.prompt).includes("## 检查依据") &&
+      !String(prompt.prompt).includes("节点：") && !String(prompt.prompt).includes("## 完整 CHECK") &&
+      !String(prompt.prompt).includes("evidence"),
+    JSON.stringify(prompt?.prompt?.slice(0, 200)));
+  check("提示词日志不带 node / attempt 键",
+    prompt && !("node" in prompt) && !("attempt" in prompt), JSON.stringify(prompt));
+  flow.release({ structured: { passed: true, reason: "single-ok" }, output: [], stopReason: "completed" });
+  const verdict = await flowRunning;
+  check("判定只保留步骤级事实", verdict.status === "passed" && verdict.reason === "single-ok" &&
+    verdict.step_id === "work" && verdict.check_index === 0 && !("evidence" in verdict) &&
+    !("node_id" in verdict) && !("attempt_id" in verdict), JSON.stringify(verdict));
   forget(dir);
 }
 

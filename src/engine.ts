@@ -851,11 +851,6 @@ export interface Verdict {
   agent_id?: string;
   step_id: string;
   ts: string;
-  /** Graph CHECK：逐条判据的取证（Flow 不用）。 */
-  evidence?: Array<{ criterion: string; passed: boolean; evidence: string }>;
-  /** Graph CHECK：判定属于哪个节点 / attempt（一套判定账本，靠 scope 区分）。 */
-  node_id?: string;
-  attempt_id?: string;
 }
 
 export interface Delegation {
@@ -1186,24 +1181,6 @@ export interface EnginePorts {
   logMaxBytes?: number;
 }
 
-/**
- * Graph CHECK 的事实输入。**执行者自述仍然不进来**（T1）：这里只有任务、判据、冻结产物、
- * 声明输入与工作区变更快照。判定由 `verify.ts` 的同一条验证者运行时产生。
- */
-export interface GraphVerifyScope {
-  nodeId: string;
-  attemptId: string;
-  doInstruction: string;
-  artifact: { path: string; sha256: string; size: number } | null;
-  inputs: Array<{ label: string; path: string }>;
-  workspacePath?: string;
-  workspaceChangesPath?: string;
-  criteriaText: string;
-  criteria: string[];
-  checkMode: "custom";
-  checkVersion: string;
-}
-
 export interface VerifyRequest {
   instId: string;
   step: StepDef;
@@ -1233,11 +1210,6 @@ export interface VerifyRequest {
    * 继承**父级** provider/model——即发起会话的当前模型（不是 provider/部署默认）。
    */
   model?: { providerID: string; modelID: string };
-  /**
-   * Graph CHECK 的事实范围。有它时验证者提示词走 Graph 变体（判据逐条取证），
-   * 判定仍由 `ports.verify` 返回；Flow 请求不写它，行为逐字不变。
-   */
-  graph?: GraphVerifyScope;
   /**
    * 资产入口文件路径（子工作流展开后的步骤用它自己的入口）。参考根 = 它所在目录；CHECK
    * 提示词据此注入与 DO **同一段**「资产目录」，判据才允许写成「按 `format.md` 的 schema」
