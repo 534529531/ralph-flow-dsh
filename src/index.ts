@@ -14,10 +14,8 @@ import type { Session } from "@deepseek-ai/dsh-session";
 import type {} from "@deepseek-ai/dsh-session-query";
 import { WorkflowStatusService } from "./status-service.js";
 import { RALPHFLOW_SOURCE_KIND } from "./message-source.js";
-import type { VerifyRequest } from "./engine.js";
-import { createFacade, type Facade } from "./facade.js";
+import { createEngine, listWorkflowsIn, type Engine, type VerifyRequest } from "./engine.js";
 import { projectRootOf } from "./paths.js";
-import { discoverAssetsIn } from "./assets.js";
 import { createResetSurface } from "./reset.js";
 import { DEFAULT_VERIFIER_PROVIDER, runVerifier } from "./verify.js";
 import { registerVerifierPreset } from "./verifier-preset.js";
@@ -43,7 +41,7 @@ export interface Config {
   stateDir?: string;
   /**
    * 无头模式（等价于 `$RALPH_FLOW_HEADLESS=1`）：工作流发现与加载跳过项目级资产目录，
-   * 只认用户级与内置；带顶层 `manual_step` 的 Flow / Graph 在加载期拒绝（没有人能放行审查门）。
+   * 只认用户级与内置；带顶层 `manual_step` 的工作流在加载期拒绝（没有人能放行审查门）。
    */
   ignoreWorkspaceWorkflows?: boolean;
 }
@@ -369,7 +367,15 @@ export function apply(ctx: Context, config: Config = {}): void {
    * cwd = `/home/yj`，会话工作区 = `/home/yj/ralph-flow-dsh`）——那正是「自定义工作流加载
    * 不到 / 历史列表永远空 / doctor 看不见残留」的同一个根因。
    */
-  const engines = new Map<string, Facade>();
+  const engines = new Map<string, Engine>();
+  /**
+   * 回合收尾检查的观察值：本会话最近一次工具调用的时间。值只在进程内，不落盘；
+   * 引擎侧的进度记录（带未完成项的交卷）也写回同一个格子，判定口径只有一份。
+   */
+  const actionTimes = new Map<string, number>();
+  function noteAction(sessionId: string, time: number): void {
+    actionTimes.set(sessionId, time);
+  }
   const statusListeners = new Set<() => void>();
   let statusQueued = false;
   const statusChanged = () => {
@@ -410,6 +416,8 @@ export function apply(ctx: Context, config: Config = {}): void {
       }
     },
     statusChanged,
+    lastActionAt: (sessionId: string) => actionTimes.get(sessionId),
+    noteAction,
     /** 把挂起的播报在**安全边界**补齐（reset 门在整段替换前先调一次：让替换把它们一并遮蔽） */
     flushNotices,
     verify: (req: VerifyRequest) => runVerifier({ ctx, ensurePreset: () => registerVerifierPreset(ctx), providerName: verifierProvider }, req),
@@ -459,11 +467,11 @@ export function apply(ctx: Context, config: Config = {}): void {
     return workspace;
   };
 
-  const engineFor = (ws?: string, sessionId?: string): Facade => {
+  const engineFor = (ws?: string, sessionId?: string): Engine => {
     const key = ws && ws.trim() ? ws.trim() : workspace;
     let e = engines.get(key);
     if (!e) {
-      e = createFacade(key, { ctx, ports, ...runtime });
+      e = createEngine(key, ports, runtime);
       engines.set(key, e);
       // **不在这里建目录**：engineFor 是所有工具（含只读的 list/doctor/status）的入口，
       // 在这里 ensureLayout 会让只读命令在用户从没用过 ralphflow 的项目里创建整棵
@@ -473,7 +481,7 @@ export function apply(ctx: Context, config: Config = {}): void {
       try { e.restore(); } catch (err) { log("warn", "restore_failed", { workspace: key, error: String(err) }); }
       // 工作流 → 快捷技能。带上会话 id：名字不合语法的工作流要**当场把原因说给用户听**
       // （引擎也可能由无会话的路径创建，那就只写日志 —— 见 src/skills.ts）。
-      try { registerWorkflowSkills?.(discoverAssetsIn(key, runtime), sessionId ? { sessionId } : undefined); } catch {}
+      try { registerWorkflowSkills?.(listWorkflowsIn(key, runtime), sessionId ? { sessionId } : undefined); } catch {}
     } else if (sessionId) {
       // 引擎已存在：**纯内存**重放还没告知过的拒绝理由（不重读目录 —— 工具调用是高频路径）
       try { reportWorkflowSkillRejections?.(sessionId); } catch {}
@@ -489,14 +497,14 @@ export function apply(ctx: Context, config: Config = {}): void {
       pause(session) {
         const cwd = cwdOf(session);
         const key = cwd ? projectRootOf(cwd) : workspace;
-        const engine = engines.get(key) ?? createFacade(key, { ctx, ports, ...runtime });
+        const engine = engines.get(key) ?? createEngine(key, ports, runtime);
         return engine.pauseForUserStop(session.id);
       },
       async read(session) {
         // Viewing status never runs restore or registers skills / sends a notice.
         const cwd = cwdOf(session);
         const key = cwd ? projectRootOf(cwd) : workspace;
-        const engine = engines.get(key) ?? createFacade(key, { ctx, ports, ...runtime });
+        const engine = engines.get(key) ?? createEngine(key, ports, runtime);
         const active = engine.uiStatus(session.id);
         const catalog = engine.viewerCatalog();
         if (active.status && engine.readState(active.status.id)?.active) return { ...active, catalog };
@@ -534,7 +542,7 @@ export function apply(ctx: Context, config: Config = {}): void {
    * 只查**已存在**的引擎：会话事件是高频路径，不能为了它给每个会话凭空建引擎
    * （没有引擎 = 该工作区没有活跃实例，也就没有需要提醒/捕获的东西）。
    */
-  const existingEngineFor = (sid: string): Facade | undefined =>
+  const existingEngineFor = (sid: string): Engine | undefined =>
     engines.get(workspaceOfSession(sid));
 
   // 全局会话事件流 → 引擎：**只做上下文捕获**（最近一条助手文本，仅作审查门重交去重的
@@ -559,7 +567,7 @@ export function apply(ctx: Context, config: Config = {}): void {
           return;
         }
         // 停止按钮 = 暂停：宿主把当前回合 cancel 成 `turn/end { kind:"aborted", reason:{kind:"user"} }`。
-        // Flow 与 Graph 同一条路径；**不在观察者里 append/写会话**，交给微任务（同 flushNotices 的纪律）。
+        // **不在观察者里 append/写会话**，交给微任务（同 flushNotices 的纪律）。
         if (ev.type === "turn/end") {
           const reason = (ev.data as { reason?: { kind?: string; reason?: { kind?: string } } } | undefined)?.reason;
           if (reason?.kind === "aborted" && reason.reason?.kind === "user") {
@@ -579,7 +587,7 @@ export function apply(ctx: Context, config: Config = {}): void {
         if (ev.type === "tool/call") {
           // 交卷本身不算「在干活」：否则连续空交卷会把空回合计数清零，催促机制失效。
           const toolName = (ev.data as { name?: unknown } | undefined)?.name;
-          if (toolName !== SUBMIT_TOOL_NAME && typeof ev.time === "number") existingEngineFor(sid)?.noteAction(sid, ev.time);
+          if (toolName !== SUBMIT_TOOL_NAME && typeof ev.time === "number") noteAction(sid, ev.time);
           return;
         }
         if (ev.type !== "assistant/message") return;
@@ -663,7 +671,7 @@ export function apply(ctx: Context, config: Config = {}): void {
         const s = session as { id?: string; header?: { cwd?: string } } | undefined;
         const cwd = cwdOf(s);
         if (!cwd) return;
-        try { registerWorkflowSkills?.(discoverAssetsIn(projectRootOf(cwd), runtime), s?.id ? { sessionId: s.id } : undefined); } catch {}
+        try { registerWorkflowSkills?.(listWorkflowsIn(projectRootOf(cwd), runtime), s?.id ? { sessionId: s.id } : undefined); } catch {}
       });
     }
   } catch (e) {

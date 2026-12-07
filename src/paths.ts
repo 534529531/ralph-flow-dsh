@@ -11,8 +11,7 @@
  *
  * 插件的项目级数据（资产 + 实例/报告/产出）默认全部挂在项目根；用户级资产挂在用户根。
  * 无人值守运行时可以把**运行态**（实例、报告、产出）搬出项目根（`RALPH_FLOW_STATE_DIR`），
- * 并让工作流来源只认用户级与内置（`RALPH_FLOW_HEADLESS`）。两件事都在这里解析成一份布局，
- * Flow 与 Graph 共用，绝不各自拼路径。
+ * 并让工作流来源只认用户级与内置（`RALPH_FLOW_HEADLESS`）。两件事都在这里解析成一份布局。
  *
  * 这里只解析路径，不建目录、不校验内容。
  */
@@ -35,7 +34,7 @@ export const RALPH_FLOW_DIR = ".dsh/ralph-flow";
 
 /** 运行态外部化：设置后 instances/reports/artifacts 全部落这个目录（支持 `~`）。 */
 export const RALPH_FLOW_STATE_DIR_ENV = "RALPH_FLOW_STATE_DIR";
-/** 无头模式开关：为真时忽略项目级工作流资产，并拒绝带人工审查门的 Flow / Graph。 */
+/** 无头模式开关：为真时忽略项目级工作流资产，并拒绝带人工审查门的工作流。 */
 export const RALPH_FLOW_HEADLESS_ENV = "RALPH_FLOW_HEADLESS";
 
 /** 运行态选项：环境变量的显式版本（插件配置 > 环境变量 > 默认）。 */
@@ -46,7 +45,7 @@ export interface RuntimeOptions {
   ignoreWorkspaceWorkflows?: boolean;
 }
 
-/** 一份解析好的运行态布局：Flow 与 Graph 的所有运行目录都从这里取。 */
+/** 一份解析好的运行态布局：所有运行目录都从这里取。 */
 export interface RalphFlowLayout {
   /** 运行态根：默认 `<项目根>/.dsh/ralph-flow`；外部化时 = 外部目录。 */
   root: string;
@@ -57,7 +56,7 @@ export interface RalphFlowLayout {
   artifactsDir: string;
   /** 外部化：运行态不在项目根下，报告/提示词里的路径要给绝对路径。 */
   external: boolean;
-  /** 无头：发现与加载跳过项目级资产目录，Flow / Graph 的人工审查门在加载期拒绝。 */
+  /** 无头：发现与加载跳过项目级资产目录，带人工审查门的工作流在加载期拒绝。 */
   headless: boolean;
 }
 
@@ -88,17 +87,16 @@ export function userRalphFlowDir(...segments: string[]): string {
 }
 
 /**
- * 一类资产的搜索目录，顺序 = 优先级：项目级优先，用户级兜底；无头运行只剩用户级。
- * 资产类型的目录名（`workflows/` / `graphs/`）只在这里拼一次。
+ * 工作流资产的搜索目录，顺序 = 优先级：项目级优先，用户级兜底；无头运行只剩用户级。
+ * 资产目录名（`workflows/`）只在这里拼一次。
  */
-export function assetSearchDirs(workspace: string, kind: "workflows" | "graphs", headless: boolean): string[] {
-  const userDir = userRalphFlowDir(kind);
-  return headless ? [userDir] : [path.join(path.resolve(workspace), RALPH_FLOW_DIR, kind), userDir];
+export function assetSearchDirs(workspace: string, headless: boolean): string[] {
+  const userDir = userRalphFlowDir("workflows");
+  return headless ? [userDir] : [path.join(path.resolve(workspace), RALPH_FLOW_DIR, "workflows"), userDir];
 }
 
 /**
  * 报告与提示词里的路径写法：外部化时给绝对路径（工作区里读不到它），否则给项目根相对路径。
- * Flow 的报告/产出与 Graph 的报告共用这一条规则。
  */
 export function displayPath(projectRoot: string, absolute: string, external: boolean): string {
   return external ? absolute : path.relative(path.resolve(projectRoot), absolute).split(path.sep).join("/");

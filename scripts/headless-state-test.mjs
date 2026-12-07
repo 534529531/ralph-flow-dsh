@@ -25,7 +25,6 @@ delete process.env.RALPH_FLOW_STATE_DIR;
 delete process.env.RALPH_FLOW_HEADLESS;
 
 const { createEngine } = await import("../lib/engine.js");
-const { createFacade } = await import("../lib/facade.js");
 const { listWorkflowsIn } = await import("../lib/engine.js");
 const { globalWorkflowsDirOf } = await import("../lib/engine.js");
 const { deliveryPorts } = await import("./helpers/ports.mjs");
@@ -40,7 +39,6 @@ const sleep = (ms = 40) => new Promise((resolve) => setTimeout(resolve, ms));
 const mkdir = (dir) => fs.mkdirSync(dir, { recursive: true });
 
 const globalWorkflows = globalWorkflowsDirOf();
-const globalGraphs = path.join(process.env.DSH_HOME, "ralph-flow", "graphs");
 
 /** 每个引擎一个脚本化验证端口：`passed` 判定按需入队。 */
 function makePorts(scripted = []) {
@@ -166,18 +164,14 @@ function statusOf(dir, env) {
   delete process.env.RALPH_FLOW_STATE_DIR;
 }
 
-// ── 3) 插件配置 stateDir：不设环境变量也能外部化，且门面两个引擎共用同一个根 ──
+// ── 3) 插件配置 stateDir：不设环境变量也能外部化 ──────────────────────────────
 {
   const ws = fs.mkdtempSync(path.join(os.tmpdir(), "ralphflow-headless-config-"));
   const external = fs.mkdtempSync(path.join(os.tmpdir(), "ralphflow-headless-config-state-"));
   const { ports } = makePorts();
   const engine = createEngine(ws, ports, { stateDir: external });
   check("配置 stateDir：引擎 root = 配置目录", engine.root === external, engine.root);
-
-  const facade = createFacade(ws, { ctx: {}, ports, stateDir: external });
-  check("配置 stateDir：门面 root = 配置目录", facade.root === external, facade.root);
-  check("配置 stateDir：Graph 实例目录同根", facade.graph.instancesDir === path.join(external, "instances"), facade.graph.instancesDir);
-  facade.ensureLayout();
+  engine.ensureLayout();
   check("配置 stateDir：项目根下没有 .dsh/", !fs.existsSync(path.join(ws, ".dsh")));
 }
 
@@ -231,13 +225,12 @@ function statusOf(dir, env) {
       engine.start("iso", "隔离任务", "session-headless-config").text.includes("global-do"));
     engine.cancelInstance("session-headless-config");
 
-    const facade = createFacade(ws, { ctx: {}, ports, ignoreWorkspaceWorkflows: true });
-    check("无头配置：门面清单只加载用户级版本", facade.listAssets().find((item) => item.name === "iso")?.desc === "GLOBAL-VERSION");
-    const byPath = facade.diagnose(path.join(projectFlows, "iso.yaml"));
+    const byPath = engine.diagnose(path.join(projectFlows, "iso.yaml"));
     check("无头配置：按项目级路径诊断也被拒绝（校验面与加载面同一来源）", !byPath.ok && /忽略项目级工作流资产/.test(byPath.text), byPath.text?.slice(0, 400));
-    const facadeStart = await facade.start("iso", "门面隔离任务", "session-headless-facade");
-    check("无头配置：门面启动加载的是用户级版本", facadeStart.ok && facadeStart.text.includes("global-do"), facadeStart.text?.slice(0, 400));
-    await facade.cancelInstance("session-headless-facade");
+    const catalog = engine.viewerCatalog();
+    check("查看器目录只返回工作流资产的步骤链（不含节点/依赖结构）",
+      catalog.length > 0 && catalog.every((asset) => asset.kind === "flow" && asset.nodes.length === 0 && Array.isArray(asset.steps)),
+      JSON.stringify(catalog.map((asset) => ({ name: asset.name, kind: asset.kind, nodes: asset.nodes.length }))));
   }
 }
 
@@ -246,16 +239,6 @@ function statusOf(dir, env) {
   const ws = fs.mkdtempSync(path.join(os.tmpdir(), "ralphflow-headless-gate-"));
   writeFlow(globalWorkflows, "gated", flowYaml({ desc: "有人工门", check: "验收", manual: true }));
   writeFlow(globalWorkflows, "plain", flowYaml({ desc: "无 check 步骤" }));
-  writeFlow(globalGraphs, "gated-graph", [
-    "kind: graph",
-    "description: 有人工门的 Graph",
-    "manual_step: [a]",
-    "steps:",
-    "  - id: a",
-    "    desc: 节点 A",
-    "    do: 做 A",
-    "    output: a.md",
-  ]);
   // 子工作流里的审查门：父级加载期就拒绝，报错要指向真正声明门的那一层。
   writeFlow(globalWorkflows, "gate-child", flowYaml({ desc: "子工作流有人工门", check: "验收", manual: true }));
   writeFlow(globalWorkflows, "gate-parent", [
@@ -291,12 +274,6 @@ function statusOf(dir, env) {
     await sleep(60);
     check("无头放行：无 check 的 Flow 交卷后自动结束", submitted.ok && engine.listInstances().length === 0, submitted.text);
 
-    const facade = createFacade(ws, { ctx: {}, ports, ignoreWorkspaceWorkflows: true });
-    const listedGraph = facade.graph.listWorkflows().find((item) => item.name === "gated-graph");
-    check("无头 fail-fast：带 manual_step 的 Graph 同样在列表里标为无效", listedGraph?.invalid === true && /人工审查门/.test(listedGraph.problems.join("\n")), JSON.stringify(listedGraph));
-    const graphStart = await facade.start("gated-graph", "不该启动", "session-gated-graph");
-    check("无头 fail-fast：Graph 启动同样被拒绝", !graphStart.ok && /人工审查门/.test(graphStart.text), graphStart.text?.slice(0, 500));
-
     const parent = engine.loadWorkflow("gate-parent");
     const parentProblems = parent.problems.join("\n");
     check("无头 fail-fast：子工作流里的审查门也会拒绝父级加载", parent.def === null && parentProblems.includes("gate-child") && /人工审查门/.test(parentProblems), parentProblems);
@@ -310,8 +287,6 @@ function statusOf(dir, env) {
     const engine = createEngine(ws, ports);
     const loaded = engine.loadWorkflow("gated");
     check("默认模式：带 manual_step 的 Flow 照常加载", loaded.def !== null && loaded.def.manual_step.includes("a"), JSON.stringify(loaded.problems));
-    const facade = createFacade(ws, { ctx: {}, ports });
-    check("默认模式：带 manual_step 的 Graph 照常加载", facade.graph.loadWorkflow("gated-graph").def?.manual_step.includes("a") === true);
   }
 }
 

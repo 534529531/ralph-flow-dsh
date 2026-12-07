@@ -11,7 +11,6 @@
  *   P2 两票并发投票：交错派发的子会话事件各带自己的检查序号与子会话标识，
  *      无串台、无丢行，日志顺序与派发顺序一致；
  *   P3 投票验证与另一实例验证同进程并发：各实例执行日志只含本实例验证子会话；
- *   P4 Graph 引擎链路：节点 CHECK 期间实时落盘带 node/attempt 的记录，归档日志保留。
  */
 import fs from "node:fs";
 import os from "node:os";
@@ -30,8 +29,6 @@ const LIB = path.join(HERE, "..", "lib");
 const { createEngine } = await import(path.join(LIB, "engine.js"));
 const { runVerifier } = await import(path.join(LIB, "verify.js"));
 const { Context } = await import("@deepseek-ai/cordis");
-const { createFacade } = await import(path.join(LIB, "facade.js"));
-const { deliveryPorts } = await import(path.join(HERE, "helpers", "ports.mjs"));
 
 let pass = 0, fail = 0;
 function check(name, cond, extra = "") {
@@ -386,159 +383,6 @@ steps:
     progressOf(parseJsonl(archivedLogOf(wsSolo, soloId))).every((line) => line.childId === "child-solo"));
   forget(wsVote);
   forget(wsSolo);
-}
-
-console.log("P4 Graph 引擎链路：并行节点 CHECK 的进展各带 node/attempt，归档完整");
-{
-  process.env.RALPHFLOW_GRAPH_ARTIFACT = "1";
-  const ws = wsOf("graph");
-  const graphDir = path.join(ws, RF, "graphs");
-  fs.mkdirSync(graphDir, { recursive: true });
-  fs.writeFileSync(path.join(graphDir, "attribution-graph.yaml"), `kind: graph
-steps:
-  - id: node-a
-    desc: A
-    do: do a
-    output: a.md
-    check: "1. a 产物存在"
-  - id: node-b
-    desc: B
-    do: do b
-    output: b.md
-    check: "1. b 产物存在"
-`, "utf-8");
-
-  // 验证委派的事实采集：真实 runVerifier + stub subagents，子会话标识按节点标签区分。
-  const activations = new Map();
-  const verifyReqs = [];
-  const verifyCtx = new Context();
-  verifyCtx.provide("subagents", {
-    getProvider: () => ({ capabilities: caps, inheritsParentContext: false }),
-    startActivation: async (spec) => {
-      const label = String(spec?.label ?? "");
-      const node = /Ralph Check: graph (\S+)/.exec(label)?.[1] ?? "unknown";
-      const childId = `child-${node}`;
-      let resolve;
-      const result = new Promise((r) => { resolve = r; });
-      activations.set(node, { childId, resolve, label });
-      return { childId, result };
-    },
-  });
-  verifyCtx.provide("tools", { schemas: () => [] });
-  verifyCtx.provide("agents", { get: () => undefined });
-
-  const mainSession = "session-graph-owner";
-  const main = {
-    id: mainSession,
-    session: { id: mainSession, header: { cwd: ws }, append() {} },
-    steer() {}, followup() {}, ctx: { get: () => undefined },
-  };
-  const agents = new Map([[mainSession, main]]);
-  let facade;
-  const hostCtx = {
-    tools: { register() {}, get() {}, schemas() { return []; }, view() { return { visible: new Map() }; } },
-    sessions: { get(id) { return agents.get(id)?.session; } },
-    agents: {
-      get(id) { return agents.get(id); },
-      async create(opts) {
-        const tools = [];
-        opts.setup?.({ tools: { register(definition) { tools.push(definition); return () => {}; }, restrict() {}, get() { return undefined; } } });
-        const agent = {
-          id: opts.sessionId,
-          session: { id: opts.sessionId, header: { cwd: opts.meta?.cwd }, append() {} },
-          followup() {
-            void (async () => {
-              const write = tools.find((tool) => tool.name === "ralphflow_artifact_write");
-              if (write) await write.execute({ content: `artifact-${opts.meta?.cwd ?? ""}` }, { agent, signal: new AbortController().signal });
-              await facade.submitFromAny(agent);
-            })();
-          },
-          async whenIdle() { await sleep(40); },
-        };
-        agents.set(opts.sessionId, agent);
-        return { agent, dispose: async () => {} };
-      },
-    },
-  };
-  facade = createFacade(ws, {
-    ctx: hostCtx,
-    ports: {
-      ...deliveryPorts(() => {}),
-      verify: (req) => { verifyReqs.push({ node: req.graph?.nodeId, attempt: req.graph?.attemptId }); return runVerifier({ ctx: verifyCtx }, req); },
-      log() {},
-    },
-  });
-  facade.ensureLayout();
-  const started = await facade.start("attribution-graph", "Graph 归属验收", mainSession);
-  check("Graph 实例已启动", started.ok, started.text);
-  check("两个并行节点 CHECK 都进入等待判定", await waitFor(() => activations.size === 2, 5000), JSON.stringify([...activations.keys()]));
-  await sleep(50);
-
-  const entry = facade.graph.listStates().filter((item) => item.state.workflow_name === "attribution-graph").at(-1);
-  const id = entry.id;
-  const attempts = entry.state.graph.attempts;
-  const attemptOf = (nodeId) => attempts.find((attempt) => attempt.node_id === nodeId)?.id;
-  check("引擎把节点与 attempt 事实交给验证委派",
-    verifyReqs.length === 2 &&
-      verifyReqs.some((req) => req.node === "node-a" && req.attempt === attemptOf("node-a")) &&
-      verifyReqs.some((req) => req.node === "node-b" && req.attempt === attemptOf("node-b")),
-    JSON.stringify(verifyReqs));
-
-  const dispatch = [
-    ["node-a", ev("step/start", { turn: 1, step: 1 })],
-    ["node-b", ev("step/start", { turn: 1, step: 1 })],
-    ["node-a", ev("tool/call", { turn: 1, step: 1, name: "read" })],
-    ["node-b", ev("tool/call", { turn: 1, step: 1, name: "grep" })],
-    ["node-a", ev("step/end", { turn: 1, step: 1 })],
-    ["node-b", ev("step/end", { turn: 1, step: 1 })],
-  ];
-  for (const [node, event] of dispatch) {
-    verifyCtx.emit("session/event", session(`child-${node}`), event);
-  }
-
-  const live = parseJsonl(logPathOf(ws, id));
-  const ps = progressOf(live);
-  check("并行节点 CHECK 的 6 个推进边界全部落盘", ps.length === 6, JSON.stringify(ps.map((line) => `${line.node}:${line.kind}`)));
-  check("每条记录带节点标识与对应 attempt 标识",
-    ps.every((line) => line.node === "node-a" || line.node === "node-b"),
-    JSON.stringify(ps));
-  check("每条记录的 attempt 与该节点本轮 attempt 一致",
-    ps.every((line) => line.attempt === attemptOf(line.node)),
-    JSON.stringify(ps.map((line) => ({ node: line.node, attempt: line.attempt, expected: attemptOf(line.node) }))));
-  check("每条记录带步骤/节点、检查序号与子会话标识，且与事件来源一致",
-    ps.every((line) => line.step === line.node && line.checkIndex === 0 && line.childId === `child-${line.node}`),
-    JSON.stringify(ps));
-  check("同一条执行日志里两节点轨迹交错但互不串台",
-    JSON.stringify(ps.map((line) => `${line.node}:${line.kind}`)) ===
-      JSON.stringify(dispatch.map(([node, event]) => `${node}:${({
-        "step/start": "step_start", "tool/call": "tool_call", "tool/result": "tool_result", "step/end": "step_end",
-      })[event.type]}`)),
-    JSON.stringify(ps.map((line) => `${line.node}:${line.kind}`)));
-
-  for (const node of ["node-a", "node-b"]) {
-    const activation = activations.get(node);
-    activation.resolve({
-      structured: { passed: true, reason: `${node}-ok`, evidence: [{ criterion: `${node === "node-a" ? "a" : "b"} 产物存在`, passed: true, evidence: "已读产物" }] },
-      output: [], stopReason: "completed",
-    });
-  }
-  check("Graph 实例完成", await waitFor(() => {
-    const current = facade.graph.listStates().find((item) => item.id === id);
-    return current?.state.graph.status === "completed";
-  }, 8000), JSON.stringify(facade.graph.listStates().find((item) => item.id === id)?.state.graph.status));
-
-  const archived = parseJsonl(archivedLogOf(ws, id));
-  const archPs = progressOf(archived);
-  check("归档执行日志保留并行节点 CHECK 的完整轨迹",
-    archPs.length === 6 &&
-      JSON.stringify(archPs.map((line) => `${line.node}:${line.attempt}:${line.kind}`)) ===
-        JSON.stringify(ps.map((line) => `${line.node}:${line.attempt}:${line.kind}`)),
-    JSON.stringify(archPs.map((line) => `${line.node}:${line.attempt}:${line.kind}`)));
-  check("Graph 记录不与 Flow 步骤轨迹混淆（node/attempt 只在 Graph 出现）",
-    archPs.every((line) => typeof line.node === "string" && typeof line.attempt === "string" && line.step === line.node),
-    JSON.stringify(archPs[0]));
-  delete process.env.RALPHFLOW_GRAPH_ARTIFACT;
-  forget(ws);
 }
 
 console.log(`\n${pass} passed, ${fail} failed`);

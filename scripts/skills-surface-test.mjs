@@ -52,7 +52,7 @@ const START_DESCRIPTION = "Ralph Flow：用户点名 ralphflow，或要求执行
 
 /** 命令面的**完整**清单（create 已迁成 skill）。 */
 const EXPECTED_COMMANDS = [
-  "ralphflow-cancel", "ralphflow-cleanup", "ralphflow-continue", "ralphflow-doctor",
+  "ralphflow-cancel", "ralphflow-continue", "ralphflow-doctor",
   "ralphflow-list", "ralphflow-reset", "ralphflow-rewind", "ralphflow-status",
 ];
 
@@ -238,7 +238,7 @@ console.log("T1 真 SkillRegistry：注册了什么、哪一面看得见（判�
 console.log("\nT2 真命令面：启动类**不再**是命令（判据 2；这正是标题口径成立的前提）");
 {
   const names = fixed.ctx.commands.list(fixed.agent).map((d) => d.name);
-  check("命令面恰好是这 8 条 —— 启动类不在其中，也没有任何动态工作流快捷命令",
+  check("命令面恰好是这 7 条 —— 启动类不在其中，也没有任何动态工作流快捷命令",
     JSON.stringify(names) === JSON.stringify(EXPECTED_COMMANDS), JSON.stringify(names));
 
   check("`/ralphflow-start loop …` 解析不出命令（execute ⇒ undefined ⇒ 客户端按普通消息提交）",
@@ -318,7 +318,7 @@ console.log("\nT5【负对照】把启动入口还原成命令 → 同一个 T2 
       resolved !== undefined, JSON.stringify(resolved?.result?.kind));
     check("还原后：**同一个判据 notACommand** 为假 —— 新用例在修复前必然失败",
       (await notACommand(env, "/ralphflow-start loop 标题口径验证")) === false);
-    check("还原后：命令面里多出了 ralphflow-start（8 条 → 9 条）",
+    check("还原后：命令面里多出了 ralphflow-start（7 条 → 8 条）",
       env.ctx.commands.list(env.agent).map((d) => d.name).includes("ralphflow-start"),
       env.ctx.commands.list(env.agent).map((d) => d.name).join(","));
     env.cleanup();
