@@ -317,7 +317,7 @@ export function registerCommands(deps: ToolContext & { handlers: Map<string, Too
         const reason = parts.length > 1 ? `，reason = \`${parts.slice(1).join(" ")}\`` : "";
         return {
           kind: "directive",
-          text: `用户执行了 /ralphflow-cancel，要取消工作流实例${instance}。请调用 \`ralphflow_cancel\` 工具${reason}——它会中止任何在飞的独立验证会话、把最终报告归档到精确路径并销毁实例目录；产出目录保留。若报告归档失败，它会保留实例目录不销毁并告警，请如实转达。然后向用户简短确认已取消（或转达错误），并把工具返回的报告路径给用户。`,
+          text: `用户执行了 /ralphflow-cancel，要取消实例${instance}。请调用 \`ralphflow_cancel\` 工具${reason}——它会中止任何在飞的独立验证会话、把最终报告归档到精确路径并销毁实例目录；产出目录保留。若报告归档失败，它会保留实例目录不销毁并告警，请如实转达。然后向用户简短确认已取消（或转达错误），并把工具返回的报告路径给用户。`,
         };
       },
     },

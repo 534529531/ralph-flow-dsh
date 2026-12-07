@@ -111,6 +111,19 @@ const globalFlowDir = path.join(globalRf, "workflows", "global-flow");
 fs.mkdirSync(globalFlowDir, { recursive: true });
 fs.writeFileSync(path.join(globalFlowDir, "workflow.yaml"), `description: 用户级目录形态的 Flow\n${FLOW_STEPS}\n`);
 fs.writeFileSync(path.join(globalFlowDir, "notes.md"), "# 全局约定\n\n产物只写一行。\n");
+
+// doctor 的路径参数必须诊断**所给文件本身**：项目级同名有效资产不能遮蔽用户级坏文件。
+const dupProjectDir = path.join(workflowsDir, "dup");
+fs.mkdirSync(dupProjectDir, { recursive: true });
+fs.writeFileSync(path.join(dupProjectDir, "workflow.yaml"), `description: 项目级有效同名资产\n${FLOW_STEPS}\n`);
+const dupGlobalDir = path.join(globalRf, "workflows", "dup");
+fs.mkdirSync(dupGlobalDir, { recursive: true });
+const dupGlobalFile = path.join(dupGlobalDir, "workflow.yaml");
+fs.writeFileSync(dupGlobalFile, "description: 用户级无效同名资产\nsteps: []\n");
+// 旧 Graph 资产：v3.0 起在加载期硬拒绝，doctor 按路径诊断也必须给出同一条移除错误。
+const legacyGraphFile = path.join(rf, "graphs", "legacy", "graph.yaml");
+fs.mkdirSync(path.dirname(legacyGraphFile), { recursive: true });
+fs.writeFileSync(legacyGraphFile, "kind: graph\nnodes: []\n");
 // 子工作流：父级唯一一步委托给 child-flow；子目录有自己的 notes.md。
 const childFlowDir = path.join(workflowsDir, "child-flow");
 fs.mkdirSync(childFlowDir, { recursive: true });
@@ -267,6 +280,20 @@ async function main() {
     const empty = engine.diagnose(emptyAssetDir);
     check("目录缺少固定入口：报错并说清合法入口名",
       empty.ok === false && empty.text.includes("workflow.yaml"), empty.text);
+    // 路径入口的诊断目标是**所给文件本身**：同名项目级资产存在且有效时，
+    // 用户级坏文件仍必须被读出来并报错，而不是被按名字重查后的项目级资产掩盖。
+    const shadowed = engine.diagnose(dupGlobalFile);
+    check("同名项目级有效资产不遮蔽用户级路径：诊断读取所给文件本身",
+      shadowed.ok === false && shadowed.text.includes(dupGlobalFile) && shadowed.text.includes("缺少非空的 steps 列表"),
+      shadowed.text);
+    check("同一名称按项目级路径仍诊断项目级有效资产",
+      engine.diagnose(path.join(dupProjectDir, "workflow.yaml")).ok === true,
+      engine.diagnose(path.join(dupProjectDir, "workflow.yaml")).text);
+    // 旧 Graph 资产的路径入口拿到的是加载期同一条 v3.0 移除硬错误，而不是“未找到工作流”。
+    const legacyGraph = engine.diagnose(legacyGraphFile);
+    check("旧 Graph 资产按路径诊断给出 v3.0 移除硬错误",
+      legacyGraph.ok === false && legacyGraph.text.includes("Graph 已在 v3.0 移除")
+        && !legacyGraph.text.includes("未找到工作流"), legacyGraph.text);
     const byName = engine.diagnose("folder-flow");
     check("工作流名参数仍可诊断", byName.ok === true && byName.text.includes("`folder-flow`"), byName.text.slice(0, 300));
     // doctor 的路径参数与 start 的名字必须解析出同一个资产：固定入口名恰好是资产名的前缀时

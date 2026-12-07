@@ -1756,8 +1756,12 @@ export function createEngine(projectDir: string, ports: EnginePorts, runtime: Ru
    *
    * `ctx` 只在**作为子工作流被展开**时传入（携带调用链、继承的验证模型、共享的展开计数器）；
    * 用户/工具直接加载某个工作流时不传，行为与改造前逐字一致（无调用点的工作流零差异）。
+   *
+   * `sourceFile` 只在**按路径诊断**时传入：路径入口必须读取所给文件的真实内容，不能拿
+   * `name` 再按「项目级 → 用户级 → 内置」解析一遍 —— 同名资产会遮蔽目标，旧 Graph 路径
+   * 也会被误报成「未找到工作流」而拿不到 v3.0 移除硬错误。
    */
-  function loadWorkflow(name: string, ctx?: SubWorkflowLoadCtx): { def: WorkflowDef | null; problems: string[]; warnings: string[] } {
+  function loadWorkflow(name: string, ctx?: SubWorkflowLoadCtx, sourceFile?: string): { def: WorkflowDef | null; problems: string[]; warnings: string[] } {
     const problems: string[] = [];
     const warnings: string[] = [];
     /** 展开计数器：整条调用链共享，任一层的超限都立刻被读到（超了就地中止，绝不先展开完再说） */
@@ -1781,18 +1785,29 @@ export function createEngine(projectDir: string, ports: EnginePorts, runtime: Ru
       + `子工作流按调用点**就地展开**（同一个子工作流被多个调用点引用会重复展开），请缩减调用点数量或子工作流规模。`;
     let raw: string | undefined;
     let usedPath: string | undefined;
-    for (const p of workflowPaths(name)) {
+    if (sourceFile !== undefined) {
+      // 路径入口的唯一目标就是**这个文件**：直接读它，不参与按名字的来源解析。
       try {
-        if (fs.statSync(p).isFile()) { raw = fs.readFileSync(p, "utf-8"); usedPath = p; break; }
-      } catch {}
-    }
-    if (raw === undefined) {
-      const p = builtinWorkflowPath(name);
-      if (p) { try { raw = fs.readFileSync(p, "utf-8"); usedPath = p; } catch {} }
-    }
-    if (raw === undefined) {
-      problems.push(`未找到工作流 "${name}"。把资产放到 ${workflowPlacementText("<name>")} 即可被加载。`);
-      return { def: null, problems, warnings };
+        raw = fs.readFileSync(sourceFile, "utf-8");
+        usedPath = sourceFile;
+      } catch (e) {
+        problems.push(`${sourceFile} 无法读取：${e instanceof Error ? e.message : String(e)}`);
+        return { def: null, problems, warnings };
+      }
+    } else {
+      for (const p of workflowPaths(name)) {
+        try {
+          if (fs.statSync(p).isFile()) { raw = fs.readFileSync(p, "utf-8"); usedPath = p; break; }
+        } catch {}
+      }
+      if (raw === undefined) {
+        const p = builtinWorkflowPath(name);
+        if (p) { try { raw = fs.readFileSync(p, "utf-8"); usedPath = p; } catch {} }
+      }
+      if (raw === undefined) {
+        problems.push(`未找到工作流 "${name}"。把资产放到 ${workflowPlacementText("<name>")} 即可被加载。`);
+        return { def: null, problems, warnings };
+      }
     }
     raw = raw.replace(/^\uFEFF/, "");
     let doc: any;
@@ -2265,7 +2280,7 @@ export function createEngine(projectDir: string, ports: EnginePorts, runtime: Ru
       if (!s || typeof s !== "object") return null;
       // v3.0 已移除 Graph：旧工作区可能残留 `kind: "graph"` 的 state.json。
       // 这里在**读盘边界**安全跳过（返回 null），活跃实例列表、状态查询、崩溃恢复与
-      // 无头运行因此都不会把旧 Graph 实例当成工作流实例，也不会崩溃。
+      // 无头运行因此都不会把旧 Graph 实例当成实例，也不会崩溃。
       if (s.kind === "graph") return null;
       s.delegations ??= [];
       s.verdicts ??= [];
@@ -5018,7 +5033,7 @@ export function createEngine(projectDir: string, ports: EnginePorts, runtime: Ru
       // 旧 Graph 实例是已移除功能的残留：如实报告并提示**手动**清理，绝不自动删除（读盘边界）。
       // 这里同时承担「不静默放行」：doctor 必须让用户看见残留，而不是把它当成正常实例。
       if ((parsed as { kind?: unknown }).kind === "graph") {
-        issues.push(`实例目录 \`${label}\` 是已移除功能（Graph）的残留：v3.0 起不再加载 Graph 运行时，任何工具都不会把它当成工作流实例。doctor 只报告、不删除；确认无需保留后可手动删除整个目录`);
+        issues.push(`实例目录 \`${label}\` 是已移除功能（Graph）的残留：v3.0 起不再加载 Graph 运行时，任何工具都不会把它当成实例。doctor 只报告、不删除；确认无需保留后可手动删除整个目录`);
         continue;
       }
       if ((parsed as { active?: unknown }).active === false) {
@@ -5034,7 +5049,7 @@ export function createEngine(projectDir: string, ports: EnginePorts, runtime: Ru
     const artifactsLabel = displayPath(projectDir, artifactsDir, externalState);
     const claimed = new Set<string>();
     for (const { state } of listInstances()) if (state.artifacts_dir_name) claimed.add(state.artifacts_dir_name);
-    // v3.0 已移除 Graph：旧 Graph 状态的产出目录**不再被认领**（它没有对应的工作流实例），
+    // v3.0 已移除 Graph：旧 Graph 状态的产出目录**不再被认领**（它没有对应的实例），
     // 因此会如实出现在孤儿报告里；正常活跃实例与已归档报告的产出目录照旧认领。
     for (const h of listHistory()) if (h.artifactsDirName) claimed.add(h.artifactsDirName);
     let entries: Array<{ name: string; isDirectory(): boolean }> = [];
@@ -5117,7 +5132,8 @@ export function createEngine(projectDir: string, ports: EnginePorts, runtime: Ru
     // 1) 路径：工作区相对/绝对均可；入口文件或资产目录。
     const entry = assetEntryAt(absolute);
     if (entry) {
-      const loaded = loadWorkflow(entry.name);
+      // 按路径诊断 = 诊断**这个入口文件**：把 entry.file 交给加载器，不用 name 再解析一次。
+      const loaded = loadWorkflow(entry.name, undefined, entry.file);
       const valid = !!loaded.def && loaded.problems.length === 0;
       const lines = [
         `## 工作流资产诊断：\`${target}\``,
