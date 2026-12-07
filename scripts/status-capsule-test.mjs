@@ -2,8 +2,8 @@
 /**
  * 状态胶囊主文本（默认离线验收）。
  *
- * 判据：Graph 与 Flow 断连重同步时，状态胶囊主文本里「同步中」恰好出现一次；
- * 连接恢复为实时后不再出现；Flow 的轮次/返工文案与 Graph 的阶段、完成计数保持不变。
+ * 判据：断连重同步时，状态胶囊主文本里「同步中」恰好出现一次；连接恢复为实时后不再出现；
+ * 执行、验证、审查门、暂停、完成各阶段的阶段/进度文案保持可读。
  *
  * 接缝：走真实的 `registerWorkflowStatus` 注册路径，把受控的 slot 宿主属性
  * （`useWorkflowStatus`）注入状态胶囊组件，读取用户可见文本。组件源码经
@@ -103,30 +103,10 @@ function capsuleText(status, connection) {
 const occurrences = (text, needle) => text.split(needle).length - 1;
 
 const flow = (over = {}) => ({
-  id: "flow-1", kind: "flow", workflow: "loop", task: "修复状态胶囊", step: "implement",
+  id: "flow-1", workflow: "loop", task: "修复状态胶囊", step: "implement",
   stage: "executing", hint: "", failures: 0, maxFailures: 3, updatedAt: "now", report: null,
   steps: [{ id: "implement", description: "实现", current: true, failures: 0 }],
   votes: [], recent: [], ...over,
-});
-const graph = (over = {}) => ({
-  id: "graph-1", kind: "graph", workflow: "codewiki", task: "生成资产", step: "build",
-  stage: "executing", hint: "", failures: 0, maxFailures: 3, updatedAt: "now", report: null,
-  steps: [], votes: [], recent: [],
-  graph: {
-    phase: "执行中", status: "running",
-    counts: { total: 4, completed: 2, running: 1, waiting: 0, pending: 1, blocked: 0 },
-    current: { nodeId: "build", name: "构建", status: "running" },
-    nextAction: null,
-    nodes: [{
-      id: "build", name: "构建", status: "running", label: "进行中", dependsOn: [], attempts: 1,
-      current: true, execution: "background", artifact: null,
-      check: { mode: "custom", status: "pending", reason: "", reworks: 0 },
-      manual: "", integration: "", integrationCommit: null, todoId: null,
-    }],
-    integration: { branch: "ralph/integration", currentCommit: "abc123", accepted: 2 },
-    delivery: { success: true, outcome: "pending", delivered: 2, unaccepted: 0, unverified: 1, unfinished: 1 },
-  },
-  ...over,
 });
 
 let passed = 0;
@@ -137,36 +117,36 @@ const check = (name, fn) => {
 };
 
 console.log("状态胶囊 · 断连文案");
-check("Graph 断连重同步：主文本「同步中」恰好一次", () => {
-  const text = capsuleText(graph(), "offline");
-  assert.equal(occurrences(text, "同步中"), 1, `实际文案：${text}`);
-  assert.match(text, /执行中 · 2\/4/, `Graph 阶段与完成计数应保留：${text}`);
-});
-check("Flow 断连：主文本「同步中」恰好一次", () => {
+check("断连重同步：主文本「同步中」恰好一次", () => {
   const text = capsuleText(flow(), "offline");
   assert.equal(occurrences(text, "同步中"), 1, `实际文案：${text}`);
-  assert.match(text, /implement · 第 1 轮 · 待交卷/, `Flow 轮次文案应保留：${text}`);
+  assert.match(text, /implement · 第 1 轮 · 待交卷/, `轮次文案应保留：${text}`);
 });
-check("连接恢复为实时后，Graph 主文本不再含「同步中」", () => {
-  const text = capsuleText(graph(), "live");
-  assert.equal(occurrences(text, "同步中"), 0, `实际文案：${text}`);
-});
-check("连接恢复为实时后，Flow 主文本不再含「同步中」", () => {
+check("连接恢复为实时后，主文本不再含「同步中」", () => {
   const text = capsuleText(flow(), "live");
   assert.equal(occurrences(text, "同步中"), 0, `实际文案：${text}`);
 });
 
-console.log("状态胶囊 · 既有文案不变");
+console.log("状态胶囊 · 各阶段文案");
 check("Flow 执行中仍显示「第 N 轮」", () => {
   assert.match(capsuleText(flow({ failures: 1 }), "live"), /implement · 第 2 轮 · 待交卷/);
+});
+check("验证中显示「独立验证中」", () => {
+  assert.match(capsuleText(flow({ stage: "verifying" }), "live"), /implement · 第 1 轮 · 独立验证中/);
+});
+check("审查门显示「等待你放行」", () => {
+  assert.match(capsuleText(flow({ stage: "gate" }), "live"), /implement · 第 1 轮 · 等待你放行/);
 });
 check("Flow 暂停时仍显示「返工 N 次」", () => {
   assert.match(capsuleText(flow({ stage: "paused", failures: 2 }), "live"), /implement · 返工 2 次 · 已暂停/);
 });
-check("Graph 仍显示阶段与完成计数，且断连时只加一次后缀", () => {
-  const text = capsuleText(graph(), "connecting");
-  assert.match(text, /执行中 · 2\/4/);
-  assert.equal(occurrences(text, "同步中"), 1, `实际文案：${text}`);
+check("完成时收束为「已完成 · 报告」", () => {
+  assert.match(capsuleText(flow({ stage: "done" }), "live"), /已完成 · 报告/);
+});
+check("状态对象不再携带类别判别字段", () => {
+  const status = flow();
+  assert.equal("kind" in status, false);
+  assert.equal("graph" in status, false);
 });
 
 console.log(`\n${passed} passed, ${failed} failed`);

@@ -494,12 +494,6 @@ export function apply(ctx: Context, config: Config = {}): void {
     const terminalRefs = new WeakMap<Session, { seq: number; ref: WorkflowUiRef | undefined }>();
     new WorkflowStatusService(remoteCtx, {
       subscribe(listener) { statusListeners.add(listener); return () => statusListeners.delete(listener); },
-      pause(session) {
-        const cwd = cwdOf(session);
-        const key = cwd ? projectRootOf(cwd) : workspace;
-        const engine = engines.get(key) ?? createEngine(key, ports, runtime);
-        return engine.pauseForUserStop(session.id);
-      },
       async read(session) {
         // Viewing status never runs restore or registers skills / sends a notice.
         const cwd = cwdOf(session);

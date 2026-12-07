@@ -5156,7 +5156,6 @@ export function createEngine(projectDir: string, ports: EnginePorts, runtime: Ru
       const manual = new Set(loaded.def?.manual_step ?? []);
       return {
         name: entry.name,
-        kind: "flow" as const,
         description: entry.desc,
         invalid: entry.invalid,
         problems: entry.problems,
@@ -5171,7 +5170,6 @@ export function createEngine(projectDir: string, ports: EnginePorts, runtime: Ru
           onFail: step.on_fail ?? "",
           manual: manual.has(step.id),
         })),
-        nodes: [],
       };
     });
   }
@@ -5287,7 +5285,7 @@ export function createEngine(projectDir: string, ports: EnginePorts, runtime: Ru
     }) : [];
     const hint = stage === "unavailable" ? "状态或报告不可用，请用 /ralphflow-doctor 检查。" : stage === "switching" ? "正在切换步骤或准备本步上下文。" : stage === "executing" ? "执行阶段，等待本步交卷。"
       : (nextActionHint(state, id, step) ?? "").replace(/\*\*/g, "");
-    return { status: { id, kind: "flow", workflow: state.workflow_name, task: state.user_task.slice(0, 2000), step: state.current_step,
+    return { status: { id, workflow: state.workflow_name, task: state.user_task.slice(0, 2000), step: state.current_step,
       stage, hint, failures: state.fail_count, maxFailures: step?.max_fail_count ?? 0, updatedAt: state.updated_at, report: null,
       steps: (wf?.steps ?? []).map((s) => ({ id: s.id, description: s.desc ?? "", current: s.id === state.current_step, failures: failCountOf(state, s.id) })),
       votes, recent: state.history.slice(-5).map((h) => ({ step: h.step ?? "", event: h.event, detail: h.detail ?? "" })),
@@ -5301,7 +5299,7 @@ export function createEngine(projectDir: string, ports: EnginePorts, runtime: Ru
     try { report = parseReportHeader(ref.reportRef, ref.runId, fs.readFileSync(path.join(reportsDir, `${ref.runId}.md`), "utf-8")); }
     catch { return null; }
     if (!report.parsed || report.id !== ref.runId || report.statusLabel !== (ref.ended === "done" ? "完成" : "取消")) return null;
-    return { id: ref.runId, kind: "flow", workflow: report.workflow ?? "Ralph Flow", task: report.task ?? "", step: "",
+    return { id: ref.runId, workflow: report.workflow ?? "Ralph Flow", task: report.task ?? "", step: "",
       stage: ref.ended, hint: "运行已结束，报告与产出已归档。", failures: 0, maxFailures: 0,
       updatedAt: report.endedAt ?? "", report: report.relPath, steps: [], votes: [], recent: [] };
   }

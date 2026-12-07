@@ -228,9 +228,9 @@ function statusOf(dir, env) {
     const byPath = engine.diagnose(path.join(projectFlows, "iso.yaml"));
     check("无头配置：按项目级路径诊断也被拒绝（校验面与加载面同一来源）", !byPath.ok && /忽略项目级工作流资产/.test(byPath.text), byPath.text?.slice(0, 400));
     const catalog = engine.viewerCatalog();
-    check("查看器目录只返回工作流资产的步骤链（不含节点/依赖结构）",
-      catalog.length > 0 && catalog.every((asset) => asset.kind === "flow" && asset.nodes.length === 0 && Array.isArray(asset.steps)),
-      JSON.stringify(catalog.map((asset) => ({ name: asset.name, kind: asset.kind, nodes: asset.nodes.length }))));
+    check("查看器目录只返回工作流资产的步骤链（不含类别判别、节点/依赖结构）",
+      catalog.length > 0 && catalog.every((asset) => !("kind" in asset) && !("nodes" in asset) && Array.isArray(asset.steps)),
+      JSON.stringify(catalog.map((asset) => ({ name: asset.name, keys: Object.keys(asset) }))));
   }
 }
 

@@ -144,6 +144,7 @@ const LEDGER = {
   "scripts/skills-surface-test.mjs": "技能面用例替身：真 SkillRegistry/CommandRuntime/SessionTitleService + `steer` 空实现（只记技能注册与命令解析，不投递）",
   "scripts/stop-pause-test.mjs": "停止按钮=暂停用例替身：真 Session + steer/append 记录，模拟宿主 turn/end aborted/user",
   "scripts/status-capsule-test.mjs": "状态胶囊用例替身：cordis `ctx.inject` 替身触发槽位注册，不投递会话消息",
+  "scripts/status-action-test.mjs": "输入区提示条用例替身：cordis `ctx.inject` 替身触发槽位注册，不投递会话消息",
   "smoke-client.mts": "历史客户端冒烟：cordis ctx 替身的 `inject:` 属性，不是会话投递",
 };
 

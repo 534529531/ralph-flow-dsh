@@ -7,7 +7,7 @@
  * 1. 状态胶囊自身的按钮容器内同时承接触发按钮与浮层，浮层不经过 Portal，也不白屏；
  * 2. 降级模式构树不抛异常、不产生 console.error / console.warn；
  * 3. 内联与 Portal 两种宿主模式下，浮层内容与可访问性语义一致，
- *    覆盖 Flow、Graph、终态报告与暂停上下文；
+ *    覆盖 Flow 执行、验证、终态报告与暂停上下文；
  * 4. 点击开关与 Escape 关闭在降级模式仍然生效；
  * 5. 降级分支不硬导入宿主 Portal 原语，也不新增宿主版本依赖声明；
  * 6. 用例落在默认离线验收（`scripts/verify-all.mjs` 的 `*-test.mjs` 扫描）里。
@@ -84,7 +84,7 @@ function shape(node) {
 const sameShape = (a, b) => JSON.stringify(shape(a)) === JSON.stringify(shape(b));
 
 const flowStatus = (overrides = {}) => ({
-  id: "run-flow", kind: "flow", workflow: "loop", task: "实现文档级 Portal 降级", step: "implement",
+  id: "run-flow", workflow: "loop", task: "实现文档级 Portal 降级", step: "implement",
   stage: "executing", hint: "", failures: 2, maxFailures: 3, updatedAt: "2026-12-04T00:00:00Z", report: null,
   steps: [
     { id: "implement", description: "实现浮层", current: true, failures: 2 },
@@ -95,22 +95,6 @@ const flowStatus = (overrides = {}) => ({
     { index: 2, status: "running", reason: "", check: "测试全绿" },
   ],
   recent: [], ...overrides,
-});
-const graphStatus = () => ({
-  id: "run-graph", kind: "graph", workflow: "codewiki", task: "梳理模块", step: "",
-  stage: "executing", hint: "", failures: 0, maxFailures: 0, updatedAt: "2026-12-04T00:00:00Z", report: null,
-  steps: [], votes: [], recent: [],
-  graph: {
-    phase: "执行节点", status: "running", counts: { total: 4, completed: 2, running: 1, waiting: 1, pending: 0, blocked: 0 },
-    current: { nodeId: "write", name: "write", status: "running" },
-    nextAction: null,
-    nodes: [
-      { id: "scan", name: "scan", status: "completed", label: "已完成", dependsOn: [], attempts: 1, current: false, execution: "background", artifact: null, check: { mode: "custom", status: "passed", reason: "ok", reworks: 1 }, manual: "", integration: "accepted", integrationCommit: "abc", todoId: null },
-      { id: "write", name: "write", status: "running", label: "执行中", dependsOn: ["scan"], attempts: 1, current: true, execution: "background", artifact: null, check: { mode: "custom", status: "pending", reason: "", reworks: 0 }, manual: "", integration: "pending", integrationCommit: null, todoId: null },
-    ],
-    integration: { branch: "integration", currentCommit: "def", accepted: 3 },
-    delivery: { success: true, outcome: "running", delivered: 2, unaccepted: 1, unverified: 1, unfinished: 1 },
-  },
 });
 const terminalStatus = () => flowStatus({
   id: "run-done", stage: "done", task: "已完成的任务", failures: 0, steps: [], votes: [], recent: [],
@@ -141,7 +125,6 @@ function build({ portal, status, opened = true }) {
 
 const cases = [
   ["Flow 运行态", flowStatus(), ["实现文档级 Portal 降级", "本步返工 2 次", "实现浮层", "审查改动", "验证者 1/2 · 通过"]],
-  ["Graph 运行态", graphStatus(), ["2/4 已完成", "1 在飞", "集成分支 integration", "已接纳 3", "已交付 2", "未接纳 1", "未验证 1", "未完成 1"]],
   ["终态报告", terminalStatus(), ["报告：", "/reports/run-flow.json"]],
   ["暂停上下文", pausedStatus(), ["用户暂停：等待数据", "最近轨迹", "用户要求"]],
 ];

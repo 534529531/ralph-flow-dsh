@@ -1,9 +1,9 @@
 /**
- * 打开工作图时先看哪一个资产（纯函数）。
+ * 打开查看器时先看哪一个资产（纯函数）。
  *
  * 优先级：
  * 1. 本次打开里用户手动选过的资产 —— 显式选择最高；
- * 2. 当前会话正在跑的工作流 —— 「工作流在跑，一打开工作图就是它」；
+ * 2. 当前会话正在跑的工作流 —— 「工作流在跑，一打开查看器就是它」；
  * 3. 上次记住的浏览偏好（localStorage，跨会话）；
  * 4. 目录里的第一个。
  *
@@ -29,8 +29,7 @@ export function pickAssetName(input: PickInput): string {
   return known(input.chosen) ?? known(input.running) ?? known(input.pinned) ?? input.catalogNames[0] ?? "";
 }
 
-/** 工作流选择器的一行：步骤/节点数 + 定义无效标记 + 运行中标记。 */
+/** 工作流选择器的一行：步骤数 + 定义无效标记 + 运行中标记。 */
 export function assetMenuLabel(asset: ViewerAsset, running: string | null): string {
-  const size = asset.kind === "flow" ? `${asset.steps.length} 步` : `${asset.nodes.length} 节点`;
-  return `${asset.name} · ${size}${asset.invalid ? "（定义无效）" : ""}${asset.name === running ? " · 运行中" : ""}`;
+  return `${asset.name} · ${asset.steps.length} 步${asset.invalid ? "（定义无效）" : ""}${asset.name === running ? " · 运行中" : ""}`;
 }

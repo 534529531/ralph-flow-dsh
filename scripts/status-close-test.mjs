@@ -118,7 +118,7 @@ function createDismissHook() {
 }
 
 const pausedStatus = () => ({
-  id: "run-flow", kind: "flow", workflow: "loop", task: "补齐浮层关闭交互", step: "implement",
+  id: "run-flow", workflow: "loop", task: "补齐浮层关闭交互", step: "implement",
   stage: "paused", hint: "用户暂停：等待数据", failures: 0, maxFailures: 0, updatedAt: "2026-12-04T00:00:00Z",
   report: "/reports/run-flow.json",
   steps: [{ id: "implement", description: "实现浮层", current: true, failures: 0 }],

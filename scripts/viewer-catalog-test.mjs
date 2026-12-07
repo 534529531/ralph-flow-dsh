@@ -4,7 +4,7 @@
  *
  * 判据只看 `engine.viewerCatalog()` 的公开返回值与它旁边的状态流：
  *   V1 目录为每个工作流资产给出步骤 ID / 描述 / DO / **全部** CHECK / input / output /
- *      onPass / onFail / 人工门标记，且不含节点与依赖结构；
+ *      onPass / onFail / 人工门标记，且不含类别判别、节点与依赖结构；
  *   V2 目录是短周期缓存：5 秒内返回同一份结果（资产改动不会立刻穿透），过期后重新读取；
  *   V3 资产损坏、入口文件权限错误、引用的资产目录缺失时返回空目录，且状态流仍可用。
  *
@@ -95,6 +95,7 @@ const RICH_FLOW = [
 ];
 
 const EXPECTED_STEP_KEYS = ["checks", "description", "do", "id", "input", "manual", "onFail", "onPass", "output"];
+const EXPECTED_ASSET_KEYS = ["description", "invalid", "name", "problems", "steps"];
 
 console.log("V1 目录字段：步骤链的全部元数据都来自真实资产");
 {
@@ -111,7 +112,9 @@ console.log("V1 目录字段：步骤链的全部元数据都来自真实资产"
       asset.name === "viewer-fields" && asset.description === "查看器目录字段探针"
         && asset.invalid === false && Array.isArray(asset.problems) && asset.problems.length === 0,
       JSON.stringify({ name: asset.name, description: asset.description, invalid: asset.invalid, problems: asset.problems }));
-    check("目录只返回步骤链，不含节点与依赖结构", same(asset.nodes, []), JSON.stringify(asset.nodes));
+    check("目录资产的公开字段集合封闭（没有类别判别、节点或依赖结构）",
+      same(Object.keys(asset).sort(), EXPECTED_ASSET_KEYS), Object.keys(asset).join(","));
+    check("目录只返回步骤链，不含节点与依赖结构", !("nodes" in asset) && !("kind" in asset), JSON.stringify(Object.keys(asset)));
     check("三个步骤按资产顺序给出", same(asset.steps.map((step) => step.id), ["build", "verify", "review"]),
       JSON.stringify(asset.steps.map((step) => step.id)));
 
