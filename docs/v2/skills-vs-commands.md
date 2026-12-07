@@ -7,10 +7,10 @@
 
 | 注册点 | 注册什么 |
 |---|---|
-| [`src/tools.ts`](../../src/tools.ts) `registerCommands` 的 `defs` 循环（`commands.register`） | 下面表 A 的 8 条命令 |
+| [`src/tools.ts`](../../src/tools.ts) `registerCommands` 的 `defs` 循环（`commands.register`） | 下面表 A 的 7 条命令 |
 | [`src/skills.ts`](../../src/skills.ts) `registerSkills`（`ctx.skills.register`） | 下面表 B 的 1 条通用技能 + 表 C 的动态工作流技能 |
 
-## 表 A：命令（8 条，`ctx.commands.register`）
+## 表 A：命令（7 条，`ctx.commands.register`）
 
 `invocation` 这一列对命令不适用（命令没有 `invocation` 策略，`ctx.commands` 不分模型面/人面）；
 「面」一列写的是它在 dsh 里的可见面与载体。
@@ -21,7 +21,6 @@
 | `/ralphflow-cancel` | 同上 | **人的权限**（中止实例）。同上 |
 | `/ralphflow-reset` | 人敲 → `command/run` → 处理器**直接**驱动引擎（`run`） | 机械执行，且**没有对应工具**（设计如此：不给模型修复入口） |
 | `/ralphflow-rewind` | 同上 | 同上 |
-| `/ralphflow-cleanup` | 同上 | **Graph only** 的机械命令：只清干净、已登记的节点 worktree，不动 state/artifacts/reports；Flow 没有 worktree；无同名工具 |
 | `/ralphflow-status` | 人敲 → `command/run` → 指令投给模型 | 纯读操作，命令零 token 即时回 |
 | `/ralphflow-list` | 同上 | 同上 |
 | `/ralphflow-doctor` | 同上 | 同上 |
@@ -30,7 +29,7 @@
 
 | 技能 | `invocation` | 面 | 内容 |
 |---|---|---|---|
-| `ralphflow-create` | 省略 ⇒ 两面都有 | 人敲 `/ralphflow-create` 或模型按描述触发 | 创建/修改 Flow/Graph 资产；Flow 分支直接设计，Graph 分支启动 `create-graph` Flow；`resourceBase` 指向 `skills/ralphflow-create/` |
+| `ralphflow-create` | 省略 ⇒ 两面都有 | 人敲 `/ralphflow-create` 或模型按描述触发 | 创建/修改工作流资产（单一路径：问清目标与验收 → 读写作指南 → 写出资产 → doctor 校验）；`resourceBase` 指向 `skills/ralphflow-create/` |
 | `ralphflow-start` | **省略** ⇒ 注册表默认 `{ modelInvocable: true, userInvocable: true }`（`dsh-skill/lib/index.js:203`；类型注释原文 *omission permits both model and user surfaces*） | **两面都有**：人敲 `/ralphflow-start <工作流> <任务>` → 普通 `user/message` + 宿主注入正文；模型按描述自然触发 → 调 `skill` 工具加载正文 | 描述 = 触发词（逐字，见下）；正文 = 「调 `ralphflow_start`，参数从用户那条消息里取」+ 工作流机制说明 |
 
 **触发词（`description`）逐字为**：
@@ -97,12 +96,12 @@
 
 | 判据 | 证据 |
 |---|---|
-| 1 每一处快捷入口都归类过 | 本页表 A/B/C；`scripts/skills-surface-test.mjs` T2 断言命令面**恰好**是表 A 那 8 条 |
+| 1 每一处快捷入口都归类过 | 本页表 A/B/C；`scripts/skills-surface-test.mjs` T2 断言命令面**恰好**是表 A 那 7 条 |
 | 2 启动类不再是命令（含动态登记路径） | T2：真 `CommandRuntime` 解析 `/ralphflow-start …`、`/ralphflow-loop …` 均为 `undefined`；动态快捷命令的注册代码已删除（`src/tools.ts` 的 `registerWorkflowShortcuts` 不复存在） |
 | 3 触发词只出现一次 | T1：真 `SkillRegistry.snapshot()` 里 model-invocable 的 ralphflow 条目**恰好 1 条**，且描述逐字等于触发词；目录行逐字等于 `` - `ralphflow-start`: <触发词> `` |
 | 4 名字合语法 | T1：每个 `ralphflow-*` 技能名都过 `isSkillName`；T4：`Bad_Name` 不注册 + 投播报说清原因 |
 | 5 两条路都有可复核证据 | **人敲**：T3 用**真** `SessionTitleService` 断言 `source.kind === "user"` 的普通消息真的产出兜底标题（负对照：`command/run` 永远没有）；**自然语言**：T1 断言模型目录里的渲染行 + 触发词；目录自带的路由指令在 `dsh-tool-skill/lib/index.js:886`（*"If the user names a skill, or the task clearly matches a skill's description, call the `skill` tool …"*） |
-| 6 其余快捷行为不变 | T2：8 条命令仍在（`/ralphflow-status` 解析成功）；`scripts/rewind-test.mjs`、`scripts/reset-surface-test.mjs` 全绿（机械执行不变） |
+| 6 其余快捷行为不变 | T2：7 条命令仍在（`/ralphflow-status` 解析成功）；`scripts/rewind-test.mjs`、`scripts/reset-surface-test.mjs` 全绿（机械执行不变） |
 | 7 原有功能不退化 | `npm run build && npm run typecheck && npm run verify` 全绿 |
 
 ## 边界：这些保持命令，不要顺手改

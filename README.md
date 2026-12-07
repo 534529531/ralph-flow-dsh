@@ -14,7 +14,7 @@
 
 ## 这是什么
 
-你让 AI"实现认证模块、写测试、更新文档、确认全绿"，它常常写了代码就停——测试没跑、文档没写。ralphflow 把这类多步骤承诺变成必须遵循的执行结构：**每步/每个节点做完，由独立的验证会话按检查依据取证判定，通过才放行**。它支持两类工作流：**Flow**（顺序状态机、可循环返工）与 **Graph**（无环 DAG、节点并行与 Git 合入），一个插件、一套命令与工具。
+你让 AI"实现认证模块、写测试、更新文档、确认全绿"，它常常写了代码就停——测试没跑、文档没写。ralphflow 把这类多步骤承诺变成必须遵循的执行结构：**每个步骤做完，由独立的验证会话按检查依据取证判定，通过才放行**。工作流资产可以串成顺序步骤、循环返工，也可以嵌套子工作流；一个插件、一套命令与工具。
 
 它不是提示词技巧，是插件级强制。两条中心定理决定了它为什么成立：
 
@@ -75,10 +75,9 @@ CHECK 不是同一个会话再问一遍"你做完了吗"。它是一个**全新�
 | 多实例并行 | 一个项目根一个引擎；同一项目多个会话各跑各的实例，互不干扰 |
 | 诊断与创建 | `/ralphflow-doctor` 提前抓定义错误与实例体检；`/ralphflow-create` 交互式设计并校验到零告警 |
 | 日志与报告 | JSONL 执行日志（含验证者提示词与判定原文、验证期精简 `verifier_progress` 进展）+ 逐步耗时/重试的归档报告 |
-| 方言共享 | 同一份 Flow YAML 在 opencode / claude / dsh 三端可跑；本端对"会让资产不再表示它所说的话"的配置一律加载期 fail-fast |
-| Graph DAG | `graphs/<名字>/graph.yaml`：无环依赖、就绪节点并行、逐节点产物与 CHECK、人工审查门；每个节点在自己的 Git worktree 与节点分支上提交，交卷前把集成分支合进来，引擎只接受快进（否则退回节点重做） |
-| 统一门面 | 一个插件、一套 `/ralphflow-*` 与 `ralphflow_*`；按资产的 `kind` 路由到 Flow 或 Graph，两种实例共用 `.dsh/ralph-flow/` 与报告 |
-| 只读查看器 | 右侧栏一个只读 tab：按 Flow/Graph 分组浏览步骤链 / DAG、节点 DO/CHECK 与当前状态；没有控制面 |
+| 方言共享 | 同一份工作流 YAML 在 opencode / claude / dsh 三端可跑；本端对"会让资产不再表示它所说的话"的配置一律加载期 fail-fast |
+| 单一工作流模型 | 一个插件、一套 `/ralphflow-*` 与 `ralphflow_*`；工作流资产统一放在 `workflows/`，实例、报告与产出共用 `.dsh/ralph-flow/` |
+| 只读查看器 | 右侧栏一个只读 tab：浏览工作流资产选择器、步骤链、步骤 DO/CHECK 与当前状态；没有控制面 |
 
 ## 快速开始
 
@@ -105,7 +104,7 @@ dsh plugin --profile web add ralphflow-dsh
 
 工作流自动执行、自动验证、自动推进，绝大多数时间你只需等。需要你出手的只有：人工审查门、以及三类自动暂停（连续失败 / 基础设施故障 / 回合反复空转）——都用 `/ralphflow-continue` 放行或恢复。
 
-**想主动停就点发送键旁边的方块**：Flow 和 Graph 同一个动作——停止当前回合 = 暂停（`user_stop`），状态、判定与产物都保留。Graph 在跑后台节点时主会话没有可停的回合，输入区会出现独立的「暂停」按钮，效果相同。恢复用 `/ralphflow-continue`，结束用 `/ralphflow-cancel`。Graph 的在飞节点会被中断（attempt 标 `interrupted`），不再启动新节点；`continue` 时按 interrupted 路径重试。
+**想主动停就点发送键旁边的方块**：停止当前回合 = 暂停（`user_stop`），状态、判定与产物都保留。恢复用 `/ralphflow-continue`，结束用 `/ralphflow-cancel`。
 
 **宿主重启 / 进程退出**：属主心跳失联 → 实例标**中断**（`host_restarted`），不再显示“执行中”；状态、判定与产出都保留，`/ralphflow-continue` 恢复。另一个活着的 dsh 正在驱动同一个实例时不会被误标（心跳还在走）。
 
@@ -121,12 +120,12 @@ dsh plugin --profile web add ralphflow-dsh
 
 | 开关 | 作用 | 缺省 |
 |------|------|------|
-| `RALPH_FLOW_STATE_DIR=<目录>`（或插件配置 `stateDir`） | `instances/`、`reports/`、`artifacts/`（Graph 另含节点 worktree）全部落这个目录；项目根下**不建** `.dsh/ralph-flow/`。报告里的产出目录与执行日志改写为绝对路径 | 未设置：`<项目根>/.dsh/ralph-flow/` |
-| `RALPH_FLOW_HEADLESS=1`（或插件配置 `ignoreWorkspaceWorkflows: true`） | 工作流发现与加载跳过项目级 `workflows/` 与 `graphs/`，只认 `$DSH_HOME/ralph-flow/` 与内置；带顶层 `manual_step` 的 Flow / Graph 在加载期拒绝（没有人能放行审查门） | 未设置：项目根 > 用户级 > 内置 |
+| `RALPH_FLOW_STATE_DIR=<目录>`（或插件配置 `stateDir`） | `instances/`、`reports/`、`artifacts/` 全部落这个目录；项目根下**不建** `.dsh/ralph-flow/`。报告里的产出目录与执行日志改写为绝对路径 | 未设置：`<项目根>/.dsh/ralph-flow/` |
+| `RALPH_FLOW_HEADLESS=1`（或插件配置 `ignoreWorkspaceWorkflows: true`） | 工作流发现与加载跳过项目级 `workflows/`，只认 `$DSH_HOME/ralph-flow/` 与内置；带顶层 `manual_step` 的工作流在加载期拒绝（没有人能放行审查门） | 未设置：项目根 > 用户级 > 内置 |
 
 两个开关互相独立，工厂场景通常都打开；取值规则（哪些值算关闭、`~` 与相对路径怎么解析、配置与环境变量谁优先）见[命令参考的环境变量表](https://github.com/534529531/ralph-flow-dsh/blob/main/docs/commands.md#环境变量)。
 
-**退出后怎么裁定真实终态**：Flow 进入完成 / 取消 / 暂停时，在生效状态目录的 `reports/<实例ID>.json` 落一份机器可读记录（`schemaVersion` / `instanceId` / `workflow` / `status` / `pauseReason` / `reportPath` / `updatedAt`）；运行中不产生该文件，恢复后旧记录移除，再次完成或取消时同一文件更新为最新状态。宿主只读字段，不用正则解析中文报告。字段与语义见[结构化终态 JSON](https://github.com/534529531/ralph-flow-dsh/blob/main/docs/commands.md#结构化终态-json无头宿主读取)。
+**退出后怎么裁定真实终态**：工作流进入完成 / 取消 / 暂停时，在生效状态目录的 `reports/<实例ID>.json` 落一份机器可读记录（`schemaVersion` / `instanceId` / `workflow` / `status` / `pauseReason` / `reportPath` / `updatedAt`）；运行中不产生该文件，恢复后旧记录移除，再次完成或取消时同一文件更新为最新状态。宿主只读字段，不用正则解析中文报告。字段与语义见[结构化终态 JSON](https://github.com/534529531/ralph-flow-dsh/blob/main/docs/commands.md#结构化终态-json无头宿主读取)。
 
 ### 定义你自己的工作流
 
@@ -196,13 +195,10 @@ steps:
 | `/ralphflow-cancel [实例ID] [原因]` | 命令 | 取消并归档报告 |
 | `/ralphflow-reset` | 命令 | 换干净上下文重做当前步（**机械命令**，不注册工具） |
 | `/ralphflow-rewind <步骤> <原因>` | 命令 | 回退到更早的步骤并换方向（**机械命令**，不注册工具） |
-| `/ralphflow-cleanup [实例ID]` | 命令（Graph only） | 清理已结束 Graph 实例的干净 worktree；不动 state/artifacts/reports |
 | `/ralphflow-doctor [工作流或路径]` | 命令 | 诊断工作流定义与实例状态（只报问题与修法，不代你修） |
-| `/ralphflow-create [流程想法]` | 技能（由描述触发） | 先问 `kind`：Flow 直接设计；Graph 启动 `create-graph` 设计运行（grill → spec → tickets → DAG） |
+| `/ralphflow-create [流程想法]` | 技能（由描述触发） | 问清目标与验收后设计并写出工作流资产，再用 doctor 校验 |
 
-Graph 实例的人工审查门用 `ralphflow_respond` 回答（“批准此版本”或说明要改什么），不用 `/ralphflow-continue` 代答；`/ralphflow-reset` 与 `/ralphflow-rewind` 对 Graph 明确拒绝（Graph 是无环 DAG，局部返工由 CHECK/人工门驱动）。
-
-命令语义 = **触发词**：`/ralphflow-*` 一律由模型自然语言回复（含用法错误），零程序化卡片返回。机械命令是例外——`/ralphflow-reset`、`/ralphflow-rewind`（Flow-only）与 `/ralphflow-cleanup`（Graph-only）的机械动作由命令处理器直接驱动引擎完成，结果仍交回模型自然语言回复，且**都不给模型可调用的工具**。暂停没有命令：统一用发送键旁的停止按钮；Graph 后台节点在飞、主回合不可停时，输入区会出现独立的「暂停」按钮。逐条归类与理由见 [`docs/v2/skills-vs-commands.md`](https://github.com/534529531/ralph-flow-dsh/blob/main/docs/v2/skills-vs-commands.md)。
+命令语义 = **触发词**：`/ralphflow-*` 一律由模型自然语言回复（含用法错误），零程序化卡片返回。机械命令是例外——`/ralphflow-reset` 与 `/ralphflow-rewind` 的机械动作由命令处理器直接驱动引擎完成，结果仍交回模型自然语言回复，且**都不给模型可调用的工具**。暂停没有命令：统一用发送键旁的停止按钮。逐条归类与理由见 [`docs/v2/skills-vs-commands.md`](https://github.com/534529531/ralph-flow-dsh/blob/main/docs/v2/skills-vs-commands.md)。
 
 ## 内置工作流
 
@@ -237,21 +233,7 @@ flowchart LR
 
 `propose` 是人工审查门（验证通过后停下等你放行）；`propose` 与 `implement` 标了 `reset: true`，进入时换干净上下文。
 
-### Graph 内置：codewiki
-
-Graph 资产放在 `graphs/`，与 Flow 的 `workflows/` 分开；一个运行根、一套报告。
-
-```
-/ralphflow-codewiki "把这个仓库写成 wiki，输出到 docs/wiki，语言 zh-CN"
-/ralphflow-create "把发布流程做成并行 Graph"
-```
-
-- **codewiki**：盘点仓库 → 并行写核心/模块/运维页面 → 汇总校验；从任务文本读取 repository/outputDir/language，演示 Git 隔离、并行、逐步骤 CHECK 与交付。
-- **create-graph**：设计 Graph DAG 的 Flow 工作流（grill → spec → tickets → graph），不是 Graph 执行器；spec/tickets 各带独立 CHECK 和人工门。`/ralphflow-create` 的 Graph 分支启动它；生成的资产只保存，**不会自动启动**。
-- Graph 实例完成后**保留** `state.json`、执行日志与产物（供复核与交付验收），与 Flow 的“跑完归档报告并销毁实例目录”不同；取消也保留。`/ralphflow-cleanup` 只清干净、已登记的节点 worktree。
-- 只读查看器在右侧栏：顶部选 Flow/Graph 资产，Graph 显示 DAG 与节点详情；启动与审查放行仍在聊天/命令里完成；暂停点发送键旁的停止按钮，Graph 后台节点在飞时点输入区的「暂停」。
-
-> **内置工作流不落盘**（对齐 opencode/claude）：它们只存在于插件目录，加载时回落取用，因此**始终是随插件发布的最新版本**。要定制，就在 `<项目根>/.dsh/ralph-flow/workflows/` 放一个同名资产（`<名字>/workflow.yaml`）——它会遮蔽内置（这是唯一的定制入口，也是有意行为）。Graph 的同名资产放 `<项目根>/.dsh/ralph-flow/graphs/<名字>/graph.yaml`；跨类别同名是冲突，必须改名。
+> **内置工作流不落盘**（对齐 opencode/claude）：它们只存在于插件目录，加载时回落取用，因此**始终是随插件发布的最新版本**。要定制，就在 `<项目根>/.dsh/ralph-flow/workflows/` 放一个同名资产（`<名字>/workflow.yaml`）——它会遮蔽内置（这是唯一的定制入口，也是有意行为）。
 
 ## 与 opencode 和 claude 版的关系
 
@@ -273,11 +255,11 @@ Graph 资产放在 `graphs/`，与 Flow 的 `workflows/` 分开；一个运行�
 
 | 想了解 | 看这个 |
 |--------|--------|
-| 创建自己的工作流（Flow / Graph YAML 字段、check 可选、重置门、回退、嵌套、投票、DAG、Git 合入） | [自定义工作流指南](https://github.com/534529531/ralph-flow-dsh/blob/main/docs/custom-workflows.md) |
+| 创建自己的工作流（工作流 YAML 字段、check 可选、重置门、回退、嵌套、投票） | [自定义工作流指南](https://github.com/534529531/ralph-flow-dsh/blob/main/docs/custom-workflows.md) |
 | 架构、状态模型、独立验证、生命周期、工作区锚定 | [工作原理](https://github.com/534529531/ralph-flow-dsh/blob/main/docs/how-it-works.md) |
 | 所有命令、工具、日志事件、实例目录结构 | [命令参考](https://github.com/534529531/ralph-flow-dsh/blob/main/docs/commands.md) |
 | 完整导航（阅读顺序、场景速查、设计档案索引） | [文档主页](https://github.com/534529531/ralph-flow-dsh/blob/main/docs/README.md) |
-| 设计定稿与宪法（不可违反的十六条） | [设计文档](https://github.com/534529531/ralph-flow-dsh/blob/main/docs/v2/design.md) |
+| 设计定稿与宪法 | [设计文档](https://github.com/534529531/ralph-flow-dsh/blob/main/docs/v2/design.md) |
 | 历史任务书与验收证据 | [docs/v2/](https://github.com/534529531/ralph-flow-dsh/tree/main/docs/v2) |
 | 怎么发版（维护者） | [发版](https://github.com/534529531/ralph-flow-dsh/blob/main/docs/releasing.md) |
 
@@ -285,7 +267,7 @@ Graph 资产放在 `graphs/`，与 Flow 的 `workflows/` 分开；一个运行�
 
 ralphflow 的名字和核心理念（执行 → 验证 → 重试）来自 [ralph-loop](https://github.com/charfeng1/opencode-ralph-loop) 提示词模板。内置的 `loop` 工作流是其工作流化实现，`spec` 受 [OpenSpec](https://github.com/Fission-AI/OpenSpec) 启发重新设计。
 
-姊妹实现：[opencode 版](https://github.com/534529531/ralph-flow)（`@yibener/ralph-flow`）与 claude code 版。Flow YAML 是三端共享方言；**Graph 是 dsh 专属类别**，不进入跨端方言承诺。多步骤状态机、独立验证、重置门等架构经验从 gsd2（现 [gsd-pi](https://github.com/open-gsd/gsd-pi)）吸取了大量工程教训。
+姊妹实现：[opencode 版](https://github.com/534529531/ralph-flow)（`@yibener/ralph-flow`）与 claude code 版。工作流 YAML 是三端共享方言；多步骤状态机、独立验证、重置门等架构经验从 gsd2（现 [gsd-pi](https://github.com/open-gsd/gsd-pi)）吸取了大量工程教训。
 
 与 ralph-loop 的关键差异：ralphflow 是插件级状态机而非提示词——具备独立验证（不依赖"自己审查自己"）、多步骤流水线、暂停/恢复、中途回退、可组合子工作流和完整日志记录。
 

@@ -1,18 +1,14 @@
 # 设计档案（docs/v2）
 
 > **这里不是读者文档。** 本目录是 v2 开发过程留下的**任务书（brief）、调研与验收证据**，面向实现者，保留原始措辞与验收判据。想了解产品功能请看 [主页 README](../../README.md) 与 [文档主页](../README.md)；想看权威设计请看[设计定稿与宪法](design.md)。
+>
+> v3.0 已移除 Graph DAG 模型；此前的 Graph 设计文档、重构简报与专属证据目录一并删除，决定记录见 [ADR-0001](../adr/0001-single-sequential-workflow-model.md)。
 
 ## 权威设计
 
 | 文档 | 说明 |
 |------|------|
-| [design.md](design.md) | **设计定稿与宪法**：中心定理、状态模型、验证者协议、命令面、十二条不可违反的宪法、版本路线图。这是本仓库设计的单一权威来源。 |
-
-## 下一版设计
-
-| 文档 | 说明 | 状态 |
-|------|------|------|
-| [graph-mode-design.md](graph-mode-design.md) | 统一 Graph 模式：一个插件、`kind` 为 `flow` 或 `graph`、统一命令/状态/报告/查看器；两个引擎由门面路由 | 已实现（v1.8，验收见 `scripts/graph-*-test.mjs`） |
+| [design.md](design.md) | **设计定稿与宪法**：中心定理、状态模型、验证者协议、命令面、宪法原则、版本路线图。这是本仓库设计的单一权威来源。 |
 
 ## 任务书（brief）
 
@@ -56,7 +52,6 @@
 | [evidence/spec-gate-20260923.md](evidence/spec-gate-20260923.md) | 真实宿主 E2E：spec 审查门 |
 | [evidence/ui-notice.md](evidence/ui-notice.md) | 真机验收：播报在 Chat 时间线里看得见（含负对照与截图） |
 | [evidence/ui-status.md](evidence/ui-status.md) | 真机验收：工作流状态面精修（恰好一处常驻 / 输入区零占位 / 终态收束 / 与原生同框；含三组负对照） |
-| [evidence/graph-mode/change-note.md](evidence/graph-mode/change-note.md) | Graph 模式实现记录：改动、逐条验收取证、负对照与例外 |
 
 ## 代码级验收
 

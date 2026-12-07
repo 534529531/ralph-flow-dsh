@@ -1,7 +1,7 @@
 {
   "name": "ralphflow-dsh",
   "version": "2.7.1",
-  "description": "Ralph Flow for DeepSeek Harness — 单一工作流引擎（统一插件/命令/工具/查看器）：主会话执行，独立验证者取证，推进权在机械程序（v2 原生）",
+  "description": "Ralph Flow for DeepSeek Harness — 单一工作流引擎（串行/嵌套，统一插件/命令/工具/查看器）：主会话执行，独立验证者取证，推进权在机械程序（v2 原生）",
   "type": "module",
   "main": "lib/index.js",
   "types": "lib/index.d.ts",
