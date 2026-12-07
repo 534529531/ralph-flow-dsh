@@ -36,6 +36,22 @@ for (const [index, line] of (lines ?? []).entries()) {
 }
 if (entries.length === 0 && !process.exitCode) fail("SHA256SUMS 没有可校验的条目");
 
+// 清单与实际文件一一对应：既有条目必须真实存在（下面逐个校验），
+// 目录里除清单自身与来源说明外的每个随包文件也必须被清单覆盖。
+const listed = new Set(entries.map((entry) => entry.file));
+let present = [];
+try {
+  present = fs.readdirSync(dir).filter((name) => name !== "SHA256SUMS" && name !== "SOURCE.md");
+} catch (error) {
+  fail(`读不到随包目录 ${dir}：${error instanceof Error ? error.message : String(error)}`);
+}
+for (const file of present) {
+  if (!listed.has(file)) fail(`${file} 没有登记进 SHA256SUMS`);
+}
+for (const file of listed) {
+  if (!present.includes(file)) fail(`SHA256SUMS 登记了不存在的文件 ${file}`);
+}
+
 for (const { expected, file } of entries) {
   let actual;
   try {
@@ -47,4 +63,4 @@ for (const { expected, file } of entries) {
   if (actual !== expected) fail(`${file} 已变化：期望 ${expected}，实际 ${actual}`);
 }
 
-if (!process.exitCode) console.log("matt 随包文件与上游记录一致");
+if (!process.exitCode) console.log("matt 随包文件与上游记录一致，清单与实际文件一一对应");

@@ -5378,4 +5378,4 @@ function normalizeVerdict(v: Verdict | undefined | null, stepId: string, checkIn
   };
 }
 
-export const BUILTIN_WORKFLOWS = ["loop", "spec", "create-graph"];
+export const BUILTIN_WORKFLOWS = ["loop", "spec"];

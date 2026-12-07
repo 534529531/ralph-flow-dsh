@@ -23,12 +23,12 @@ const check = (name, ok, detail = "") => {
 const pick = (catalogNames, running, chosen, pinned) => pickAssetName({ catalogNames, running, chosen, pinned });
 
 console.log("打开工作图先看哪个");
-check("在跑时显示运行中的那个（不被上次浏览偏好盖住）", pick(["loop", "codewiki", "spec"], "loop", null, "codewiki") === "loop");
-check("手动选过的资产最高优先（在跑时也能浏览别的）", pick(["loop", "codewiki"], "loop", "codewiki", "codewiki") === "codewiki");
-check("没在跑 → 回到上次浏览偏好", pick(["loop", "codewiki"], null, null, "codewiki") === "codewiki");
-check("没在跑也没偏好 → 目录第一个", pick(["loop", "codewiki"], null, null, null) === "loop");
-check("运行中的工作流不在目录里 → 当作没在跑", pick(["loop", "codewiki"], "ghost", null, "codewiki") === "codewiki");
-check("未知的手动选择被忽略", pick(["loop", "codewiki"], null, "ghost", "codewiki") === "codewiki");
+check("在跑时显示运行中的那个（不被上次浏览偏好盖住）", pick(["loop", "other", "spec"], "loop", null, "other") === "loop");
+check("手动选过的资产最高优先（在跑时也能浏览别的）", pick(["loop", "other"], "loop", "other", "other") === "other");
+check("没在跑 → 回到上次浏览偏好", pick(["loop", "other"], null, null, "other") === "other");
+check("没在跑也没偏好 → 目录第一个", pick(["loop", "other"], null, null, null) === "loop");
+check("运行中的工作流不在目录里 → 当作没在跑", pick(["loop", "other"], "ghost", null, "other") === "other");
+check("未知的手动选择被忽略", pick(["loop", "other"], null, "ghost", "other") === "other");
 check("未知的浏览偏好被忽略", pick(["loop"], null, null, "ghost") === "loop");
 check("空目录返回空串", pick([], null, null, null) === "");
 check("单资产目录稳定", pick(["loop"], "loop", "loop", "loop") === "loop");

@@ -142,7 +142,7 @@ export function registerTools(deps: ToolContext): Map<string, ToolHandler> {
       name: "ralphflow_start",
       description: "启动工作流；返回当前步骤的 DO。",
       params: {
-        workflow: { type: "string", required: true, description: "工作流名（loop / spec / create-graph；或自定义 YAML 名）。" },
+        workflow: { type: "string", required: true, description: "工作流名（内置 loop / spec；或自定义 YAML 名）。" },
         task: { type: "string", required: true, description: "任务描述。" },
       },
       handler: startHandler,

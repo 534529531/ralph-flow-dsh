@@ -7,7 +7,7 @@
  *   3. 参考根来自引擎投递的提示词与验证请求，下游按这个根真的读得到同目录资源；
  *   4. **单文件形态** `<name>.yaml` 仍可加载，参考根退化为它所在的目录；
  *   5. `ralphflow_doctor` 的路径参数接受入口文件**与资产目录**，内置资产按入口路径识别；
- *   6. 内置 loop / spec / create-graph 从新布局可发现、可启动；
+ *   6. 内置 loop / spec 从新布局可发现、可启动，且只有这两个内置项；
  *   7. **子工作流**展开后的步骤带子资产自己的参考根（不是调用点的）；
  *   8. **符号链接**到目录或 YAML 的资产同样被 list / doctor 发现；
  *   9. 资产目录只解析**资产资源**；要写出的交付物按 `output` / 产出目录的落点。
@@ -19,7 +19,6 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import yaml from "js-yaml";
 import { fileURLToPath } from "node:url";
 import { createEngine, listWorkflowsIn } from "../lib/engine.js";
 import { buildCheckPrompt } from "../lib/verify.js";
@@ -284,7 +283,7 @@ async function main() {
 
   console.log("F) 内置资产从新布局可发现、可启动");
   {
-    const names = ["loop", "spec", "create-graph"];
+    const names = ["loop", "spec"];
     const listed = engine.listAll().text;
     for (const name of names) check(`list 发现内置 ${name}`, listed.includes(`**${name}**`), listed.slice(0, 400));
     for (const name of names) {
@@ -314,36 +313,24 @@ async function main() {
     await settle();
   }
 
-  console.log("H) create-graph 的生成目标是目录形态");
+  console.log("H) 内置资产收敛为 loop 与 spec");
   {
-    const doc = yaml.load(fs.readFileSync(path.join(REPO, "workflows", "create-graph", "workflow.yaml"), "utf8"));
-    const step = doc.steps.find((item) => item.id === "graph");
-    const resource = fs.readFileSync(path.join(REPO, "workflows", "create-graph", "steps", "graph.md"), "utf8");
-    const [doSection, checkSection = ""] = resource.split(/^## 验收$/m);
-    const entryText = `${step?.do ?? ""}\n${step?.check ?? ""}`;
-    check("create-graph 的入口 do/check 只留一句话并指向 steps/graph.md",
-      String(step?.do ?? "").length <= 120 && String(step?.check ?? "").length <= 80 && entryText.includes("steps/graph.md"),
-      JSON.stringify({ do: step?.do, check: step?.check }));
-    check("create-graph 的 output 是 graphs/<slug>/graph.yaml",
-      String(step?.output ?? "").includes(".dsh/ralph-flow/graphs/<slug>/graph.yaml"), step?.output);
-    check("create-graph 不再要求生成单文件 graphs/<slug>.yaml",
-      !/graphs\/<slug>\.yaml/.test(String(step?.output)) && !/graphs\/<slug>\.yaml/.test(doSection), doSection);
-    check("create-graph 的 DO 要求在同一个资产目录放资源并用相对路径指向",
-      doSection.includes("同一个资产目录") && doSection.includes("相对路径"), doSection);
-    check("create-graph 的 CHECK 覆盖入口路径与同目录资源",
-      checkSection.includes("graphs/<slug>/graph.yaml") && checkSection.includes("同目录"), checkSection);
-    check("create-graph 的 DO 要求一个 ticket 一个 nodes/<id>.md，入口只写一句话加指针",
-      doSection.includes("nodes/<ticket-id>.md") && doSection.includes("入口地图") && doSection.includes("≤ 120"), doSection);
-    check("create-graph 的 CHECK 核对 nodes 两节与入口字符上限",
-      checkSection.includes("nodes/<ticket-id>.md") && checkSection.includes("## 做什么") && checkSection.includes("## 验收") && checkSection.includes("≤ 120") && checkSection.includes("≤ 80"), checkSection);
-    const checkSteps = doc.steps
-      .map((item) => ({ id: item.id, text: item.id === "graph" ? `${item.check ?? ""}\n${checkSection}` : String(item.check ?? "") }))
-      .filter((item) => item.text.includes("matt/"));
-    check("create-graph 的 CHECK 引用 matt 参考时写明 ralphflow-create skill 资源目录（不按资产根解析）",
-      checkSteps.length > 0 && checkSteps.every((item) => item.text.includes("`ralphflow-create` skill 资源目录中的 `matt/")),
-      checkSteps.map((item) => `${item.id}: ${item.text}`).join(" || "));
-    check("create-graph 引用的 matt 参考在 skill 资源目录里真实存在",
-      fs.statSync(path.join(REPO, "skills", "ralphflow-create", "matt", "writing-for-agents.md")).isFile());
+    const names = fs.readdirSync(path.join(REPO, "workflows")).sort();
+    check("workflows/ 只有 loop 与 spec 两个内置资产目录",
+      JSON.stringify(names) === JSON.stringify(["loop", "spec"]), JSON.stringify(names));
+    for (const name of names) {
+      check(`内置 ${name} 的目录形态入口存在`,
+        fs.statSync(path.join(REPO, "workflows", name, "workflow.yaml")).isFile());
+    }
+    check("内置 create-graph 资产目录已删除", !fs.existsSync(path.join(REPO, "workflows", "create-graph")));
+    check("内置 codewiki Graph 资产目录已删除", !fs.existsSync(path.join(REPO, "graphs")));
+    const builtinWs = fs.mkdtempSync(path.join(os.tmpdir(), "rf-builtin-"));
+    const builtinNames = listWorkflowsIn(builtinWs).map((item) => item.name).sort();
+    fs.rmSync(builtinWs, { recursive: true, force: true });
+    check("内置发现包含 loop 与 spec，且不再出现 create-graph / codewiki",
+      builtinNames.includes("loop") && builtinNames.includes("spec")
+        && !builtinNames.includes("create-graph") && !builtinNames.includes("codewiki"),
+      JSON.stringify(builtinNames));
   }
 
   console.log("I) 子工作流展开后的步骤带子资产参考根");

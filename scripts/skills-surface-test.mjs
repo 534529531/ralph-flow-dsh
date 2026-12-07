@@ -151,13 +151,17 @@ console.log("T1 真 SkillRegistry：注册了什么、哪一面看得见（判�
   check("ralphflow-start 两面都有（invocation 省略 ⇒ modelInvocable + userInvocable）",
     !!start && isModelInvocable(start) && isUserInvocable(start), JSON.stringify(start?.invocation));
 
-  const userOnly = ["ralphflow-loop", "ralphflow-spec", "ralphflow-create-graph", "ralphflow-my-flow"];
-  check("ralphflow-<工作流> 四条都在（loop / spec / create-graph / my-flow），且都只给人看",
+  const userOnly = ["ralphflow-loop", "ralphflow-spec", "ralphflow-my-flow"];
+  check("ralphflow-<工作流> 只剩现存工作流三条（loop / spec / my-flow），且都只给人看",
     userOnly.every((n) => {
       const s = ralphflowSkills.find((x) => x.name === n);
       return s !== undefined && isUserInvocable(s) && !isModelInvocable(s);
     }),
     ralphflowSkills.map((s) => `${s.name}:${JSON.stringify(s.invocation)}`).join(" | "));
+  check("已删除的内置工作流没有快捷技能（create-graph / codewiki 不在技能目录）",
+    !ralphflowSkills.some((s) => s.name === "ralphflow-create-graph")
+      && !ralphflowSkills.some((s) => s.name === "ralphflow-codewiki"),
+    ralphflowSkills.map((s) => s.name).join(","));
 
   check("每个 ralphflow 技能名都满足 dsh 的技能名语法 [a-z0-9]+(-[a-z0-9]+)*",
     ralphflowSkills.every((s) => isSkillName(s.name)), ralphflowSkills.map((s) => s.name).join(","));
@@ -167,15 +171,19 @@ console.log("T1 真 SkillRegistry：注册了什么、哪一面看得见（判�
     JSON.stringify(ralphflowSkills.find((s) => s.name === "ralphflow-loop")?.description));
 
   const createDef = await fixed.ctx.skills.get("ralphflow-create", { cwd: fixed.ws });
-  check("ralphflow-create 的正文分开 Flow 与 Graph 分支",
-    !!createDef && createDef.content.includes("## Flow") && createDef.content.includes("## Graph / DAG"),
-    createDef?.content.slice(0, 200));
-  const flowSection = (createDef?.content ?? "").split("## Graph / DAG")[0];
-  check("ralphflow-create 的 Graph 分支启动 create-graph，Flow 分支只读 writing-for-agents",
-    !!createDef && createDef.content.includes("create-graph")
-      && flowSection.includes("matt/writing-for-agents.md")
-      && !flowSection.includes("matt/grilling") && !flowSection.includes("matt/to-spec") && !flowSection.includes("matt/to-tickets"),
+  check("ralphflow-create 的正文只有单一路径：不分 Flow/Graph/DAG 分支",
+    !!createDef && !/\bFlow\b|\bGraph\b|\bDAG\b/.test(createDef.content),
+    createDef?.content.slice(0, 300));
+  check("ralphflow-create 不再启动 create-graph",
+    !!createDef && !createDef.content.includes("create-graph") && !createDef.content.includes("ralphflow_start"),
     createDef?.content.slice(0, 500));
+  check("ralphflow-create 覆盖目标与验收条件 → 写作指南 → 写出资产 → doctor → 交路径",
+    !!createDef && ["目标", "验收条件", "workflow-authoring.md", "matt/writing-for-agents.md", "ralphflow_doctor", "工作流资产"]
+      .every((needle) => createDef.content.includes(needle)),
+    createDef?.content.slice(0, 500));
+  check("ralphflow-create 的描述统一用「工作流资产」术语，不出现 Flow/Graph/DAG",
+    !!createDef && /工作流资产/.test(createDef.description) && !/\bFlow\b|\bGraph\b|\bDAG\b/.test(createDef.description),
+    createDef?.description);
   check("ralphflow-create 带随包参考目录",
     createDef?.resourceBase?.kind === "directory" && /skills[\\/]ralphflow-create$/.test(createDef.resourceBase.path),
     JSON.stringify(createDef?.resourceBase));
