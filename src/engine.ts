@@ -1689,6 +1689,30 @@ export function createEngine(projectDir: string, ports: EnginePorts, runtime: Ru
    */
   const CALL_POINT_KEYS = new Set(["id", "desc", "do", "input", "output", "workflow", "on_pass", "on_fail", "max_fail_count", "reset"]);
   const KNOWN_WF_KEYS = new Set(["kind", "description", "manual_step", "adversarial_check", "auto_reset", "steps"]);
+  /** 已移除 Graph 的顶层字段：出现即硬拒绝（顶层节点列表、节点依赖、并行调度）。 */
+  const GRAPH_TOP_LEVEL_KEYS = ["nodes", "depends_on", "dependsOn", "dependencies", "parallel"] as const;
+  /** 已移除 Graph 的步骤字段：节点依赖与并行执行（普通工作流没有这些语义）。 */
+  const GRAPH_STEP_KEYS = ["depends_on", "dependsOn", "dependencies", "execution", "parallel"] as const;
+
+  /**
+   * 识别旧 Graph 定义字段（不看 `kind`）：顶层节点列表 / 节点依赖 / 并行调度键。
+   * 返回第一条命中字段的人话位置；没有命中返回 undefined。
+   */
+  function graphDefinitionFieldOf(doc: Record<string, unknown>): string | undefined {
+    for (const key of GRAPH_TOP_LEVEL_KEYS) {
+      if (Object.prototype.hasOwnProperty.call(doc, key)) return `顶层 \`${key}\``;
+    }
+    if (!Array.isArray(doc.steps)) return undefined;
+    for (const raw of doc.steps) {
+      if (!raw || typeof raw !== "object" || Array.isArray(raw)) continue;
+      const step = raw as Record<string, unknown>;
+      const id = typeof step.id === "string" && step.id.trim() !== "" ? step.id : "?";
+      for (const key of GRAPH_STEP_KEYS) {
+        if (Object.prototype.hasOwnProperty.call(step, key)) return `步骤 \`${id}\` 的 \`${key}\``;
+      }
+    }
+    return undefined;
+  }
 
   function knownWorkflowDirs(): string[] {
     // 单根：本项目根的工作流目录 + 用户级目录（内置工作流不落盘，由 builtinWorkflowPath 回落）。
@@ -1783,15 +1807,28 @@ export function createEngine(projectDir: string, ports: EnginePorts, runtime: Ru
       return { def: null, problems, warnings };
     }
     for (const k of Object.keys(doc)) {
+      // 旧 Graph 字段下面有专用硬错误，不能先被「未知键已忽略」抢先误导。
+      if ((GRAPH_TOP_LEVEL_KEYS as readonly string[]).includes(k)) continue;
       if (!KNOWN_WF_KEYS.has(k)) warnings.push(`顶层键 \`${k}\` 本版本未支持，已忽略。`);
     }
-    // ── kind / 目录一致性（design §2.1；目录分派在加载器，这里兜住直接按名字加载的路径）──
-    if (Object.prototype.hasOwnProperty.call(doc, "nodes")) {
-      problems.push(`${usedPath} 含有 \`nodes\`：Graph 资产只放 graphs/ 目录，且必须用 Graph 校验器加载。`);
+    // ── 旧 Graph 定义：v3.0 已移除，必须给出明确的硬错误（不是晦涩的 YAML / 必填字段报错）──
+    const graphField = graphDefinitionFieldOf(doc as Record<string, unknown>);
+    if (doc.kind === "graph" || graphField !== undefined) {
+      const what = doc.kind === "graph" ? "顶层 `kind: graph`" : graphField!;
+      problems.push(
+        `${usedPath} 是旧 Graph 定义（${what}）：Graph 已在 v3.0 移除，不再有 Graph 运行时，也不再识别 Graph 资产目录。`
+        + `请把它改写成工作流资产（\`workflows/<名字>/workflow.yaml\`，步骤用 \`on_pass\` / \`on_fail\` 串行编排），或直接删除该文件。`,
+      );
       return { def: null, problems, warnings };
     }
-    if (doc.kind !== undefined && doc.kind !== null && doc.kind !== "flow") {
-      problems.push(`${usedPath} 的 \`kind\` 是 ${describeValueKind(doc.kind)}：workflows/ 目录只接受 Flow 资产（\`kind: flow\` 或省略）。Graph 资产请放到 graphs/。`);
+    // ── 遗留 `kind` 字段：flow 放行且只给一条温和告警；其它值硬错误并指路 ──────────
+    if (doc.kind === "flow") {
+      warnings.push(`${usedPath} 的顶层 \`kind: flow\` 已无需声明：v3.0 起工作流是唯一资产类型，这个字段可以删去。`);
+    } else if (doc.kind !== undefined && doc.kind !== null) {
+      problems.push(
+        `${usedPath} 的 \`kind\` 是 ${describeValueKind(doc.kind)}：v3.0 起工作流资产不再用 \`kind\` 区分类型（Graph 已在 v3.0 移除），`
+        + `请删去 \`kind\` 或改写成工作流资产；旧 Graph 定义请直接删除该文件。`,
+      );
       return { def: null, problems, warnings };
     }
     const stepsRaw = doc.steps;
@@ -2226,8 +2263,9 @@ export function createEngine(projectDir: string, ports: EnginePorts, runtime: Ru
     try {
       const s = JSON.parse(fs.readFileSync(statePath(instId), "utf-8"));
       if (!s || typeof s !== "object") return null;
-      // 一个 instances/ 目录装两类实例（design §3.1）：Flow 引擎只读自己这一类。
-      // Graph 状态由 graph/state.ts 读；这里返回 null 让 listInstances/uiStatus 自然跳过。
+      // v3.0 已移除 Graph：旧工作区可能残留 `kind: "graph"` 的 state.json。
+      // 这里在**读盘边界**安全跳过（返回 null），活跃实例列表、状态查询、崩溃恢复与
+      // 无头运行因此都不会把旧 Graph 实例当成工作流实例，也不会崩溃。
       if (s.kind === "graph") return null;
       s.delegations ??= [];
       s.verdicts ??= [];
@@ -4977,8 +5015,12 @@ export function createEngine(projectDir: string, ports: EnginePorts, runtime: Ru
         issues.push(`实例 \`${id}\` 的 state.json 损坏（${msg(err)}）—— 该实例无法恢复，确认无需保留后可删除整个目录`);
         continue;
       }
-      // Graph 实例完成后**有意保留**（design §3.3）：不是「已结束但未销毁」的异常。
-      if ((parsed as { kind?: unknown }).kind === "graph") continue;
+      // 旧 Graph 实例是已移除功能的残留：如实报告并提示**手动**清理，绝不自动删除（读盘边界）。
+      // 这里同时承担「不静默放行」：doctor 必须让用户看见残留，而不是把它当成正常实例。
+      if ((parsed as { kind?: unknown }).kind === "graph") {
+        issues.push(`实例目录 \`${label}\` 是已移除功能（Graph）的残留：v3.0 起不再加载 Graph 运行时，任何工具都不会把它当成工作流实例。doctor 只报告、不删除；确认无需保留后可手动删除整个目录`);
+        continue;
+      }
       if ((parsed as { active?: unknown }).active === false) {
         issues.push(`实例 \`${id}\` 已结束但目录未被销毁（可能是报告归档失败）。先确认报告是否已生成，再决定是否删除该目录`);
       }
@@ -4992,16 +5034,8 @@ export function createEngine(projectDir: string, ports: EnginePorts, runtime: Ru
     const artifactsLabel = displayPath(projectDir, artifactsDir, externalState);
     const claimed = new Set<string>();
     for (const { state } of listInstances()) if (state.artifacts_dir_name) claimed.add(state.artifacts_dir_name);
-    // Graph 实例与 Flow 共用 artifacts/；它们的产出目录同样不是孤儿（kind 只作数据读取）。
-    try {
-      for (const entry of fs.readdirSync(instancesDir, { withFileTypes: true })) {
-        if (!entry.isDirectory()) continue;
-        try {
-          const parsed = JSON.parse(fs.readFileSync(path.join(instancesDir, entry.name, "state.json"), "utf-8")) as { kind?: unknown; artifacts_dir_name?: unknown };
-          if (parsed.kind === "graph" && typeof parsed.artifacts_dir_name === "string") claimed.add(parsed.artifacts_dir_name);
-        } catch {}
-      }
-    } catch {}
+    // v3.0 已移除 Graph：旧 Graph 状态的产出目录**不再被认领**（它没有对应的工作流实例），
+    // 因此会如实出现在孤儿报告里；正常活跃实例与已归档报告的产出目录照旧认领。
     for (const h of listHistory()) if (h.artifactsDirName) claimed.add(h.artifactsDirName);
     let entries: Array<{ name: string; isDirectory(): boolean }> = [];
     try { entries = fs.readdirSync(artifactsDir, { withFileTypes: true }); } catch { return issues; }
