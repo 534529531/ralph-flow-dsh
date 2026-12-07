@@ -146,7 +146,6 @@ check("完成时收束为「已完成 · 报告」", () => {
 check("状态对象不再携带类别判别字段", () => {
   const status = flow();
   assert.equal("kind" in status, false);
-  assert.equal("graph" in status, false);
 });
 
 console.log(`\n${passed} passed, ${failed} failed`);

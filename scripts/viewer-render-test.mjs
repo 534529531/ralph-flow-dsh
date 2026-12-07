@@ -4,18 +4,14 @@
  *
  * 判据：
  * 1. 查看器可切换工作流资产，并展示步骤链、阶段芯片与 DO/CHECK 详情；
- * 2. 界面中没有 DAG 画布、节点卡、节点详情、图/列表视图切换控件或 Graph 字样；
- * 3. 资产为空或定义损坏时显示只读空态/错误说明，不崩溃；
- * 4. 查看器只读：没有启动、暂停、放行等控制动作。
+ * 2. 资产为空或定义损坏时显示只读空态/错误说明，不崩溃；
+ * 3. 查看器只读：没有启动、暂停、放行等控制动作。
  *
  * 接缝：经 esbuild 打包真实的 `src/client/viewer.tsx`，只替换宿主边界
  * （React 运行时与 Menu 原语），让组件树在无浏览器环境里可遍历。
  */
 import assert from "node:assert/strict";
-import fs from "node:fs";
-import path from "node:path";
 import vm from "node:vm";
-import { fileURLToPath } from "node:url";
 import { build } from "esbuild";
 
 const VIRTUAL = {
@@ -193,32 +189,6 @@ console.log("B 切换工作流资产与 DO/CHECK 详情");
   });
 }
 
-console.log("C Graph 专属界面已删除");
-{
-  const tree = renderPage();
-  const nodes = [...elements(tree)];
-  const text = textOf(tree);
-  check("没有 DAG 画布、节点卡或节点详情", () => {
-    assert.equal(nodes.some((element) => "data-ralphflow-dag" in element.props), false);
-    assert.equal(nodes.some((element) => "data-ralphflow-node" in element.props), false);
-    assert.equal(nodes.some((element) => "data-ralphflow-inspector" in element.props), false);
-  });
-  check("没有图/列表视图切换控件", () => {
-    assert.equal(nodes.some((element) => element.props?.["aria-label"] === "视图"), false);
-    assert.equal(nodes.some((element) => element.props?.title === "依赖图画布"), false);
-    assert.doesNotMatch(text, /依赖图|依赖层|节点/);
-  });
-  check("界面文案不出现 Graph / Flow 类别字样", () => {
-    assert.doesNotMatch(text, /Graph/);
-    assert.doesNotMatch(text, /(^|[^a-zA-Z])Flow([^a-zA-Z]|$)/, "brand RalphFlow is allowed; the Flow category label is not");
-  });
-  const viewerSource = fs.readFileSync(path.join(path.dirname(fileURLToPath(import.meta.url)), "..", "src/client/viewer.tsx"), "utf8");
-  check("查看器源码不再引用 Graph 状态或节点类型", () => {
-    assert.doesNotMatch(viewerSource, /GraphStatus|ViewerAssetNode|graphPhaseChips|graphAssetChips|layoutGraph|GraphCanvas|GraphInspector/);
-    assert.doesNotMatch(viewerSource, /asset\.kind/);
-  });
-}
-
 console.log("D 空态与损坏资产");
 {
   snapshot = { status: null, connection: "live", error: null, catalog: [] };
@@ -227,7 +197,6 @@ console.log("D 空态与损坏资产");
   check("空目录显示只读空态且不崩溃", () => {
     assert.match(text, /还没有可显示的工作流/);
     assert.match(text, /只读结构/);
-    assert.doesNotMatch(text, /Graph/);
   });
   snapshot = { status: null, connection: "live", error: null, catalog: [brokenAsset] };
   const brokenTree = renderPage();

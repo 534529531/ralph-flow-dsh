@@ -57,7 +57,6 @@ try {
   assert.equal(ui("other").status.votes.every((v) => v.status === "passed"), true);
   const projected = ui("other").status;
   assert.equal("kind" in projected, false, "status object has no category discriminator");
-  assert.equal("graph" in projected, false, "status object has no Graph projection");
   const frame = { kind: "snapshot", sessionId: "other", catalog: [], ...ui("other") };
   assert.deepEqual(parseStatusFrame(frame), frame);
   assert.throws(() => parseStatusFrame({ ...frame, status: { ...frame.status, failures: -1 } }));

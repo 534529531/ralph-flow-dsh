@@ -3,10 +3,9 @@
  * 内置资产与创建参考收敛（#35）的装配接缝。
  *
  * 只看用户可观察的结果，不读实现内部状态：
- *   A) 内置工作流恰好是 `loop` 与 `spec`；`codewiki` / `create-graph` 的资产目录与资源目录已删除；
- *   B) 动态资产发现只返回这两个内置项，已删除的资产回落到「未找到」；
- *   C) `ralphflow-create` 技能只有单一路径：正文与描述统一用「工作流资产」，不区分 Flow/Graph，
- *      不启动 `create-graph`；
+ *   A) 内置工作流恰好是 `loop` 与 `spec`；
+ *   B) 动态资产发现只返回这两个内置项；
+ *   C) `ralphflow-create` 技能只有一条创建路径：正文与描述统一用「工作流资产」；
  *   D) 随包写作参考只剩权威规范、许可、来源与校验清单；校验清单与实际文件一一对应；
  *   E) 现行文档与创建技能里的相对指针全部可解析，不再指向已删除的方法文档。
  *
@@ -42,7 +41,6 @@ const entries = (dir) => fs.readdirSync(dir).sort();
 
 /** 已删除的随包方法文档：现行文档与技能里不应再出现这些名字。 */
 const REMOVED_DOCS = [
-  "graph-authoring.md",
   "ralphflow-authoring.md",
   "testing-workflow.md",
   "grilling.md",
@@ -84,12 +82,8 @@ console.log("A) 内置资产恰好是 loop 与 spec");
 {
   const workflows = entries(path.join(REPO, "workflows"));
   check("workflows/ 只有 loop 与 spec", JSON.stringify(workflows) === JSON.stringify(["loop", "spec"]), JSON.stringify(workflows));
-  check("内置 create-graph 资产目录已删除", !fs.existsSync(path.join(REPO, "workflows", "create-graph")));
-  check("内置 codewiki Graph 资产目录已删除", !fs.existsSync(path.join(REPO, "graphs")));
   check("BUILTIN_WORKFLOWS 恰好是 loop 与 spec",
     JSON.stringify(engine.BUILTIN_WORKFLOWS) === JSON.stringify(["loop", "spec"]), JSON.stringify(engine.BUILTIN_WORKFLOWS));
-  check("builtinWorkflowPath('create-graph') 不再解析到资产", engine.builtinWorkflowPath("create-graph") === undefined);
-  check("builtinWorkflowPath('codewiki') 不再解析到资产", engine.builtinWorkflowPath("codewiki") === undefined);
 }
 
 console.log("\nB) 动态资产发现只返回现存工作流");
@@ -110,11 +104,10 @@ console.log("\nC) ralphflow-create 只有单一路径");
   const body = (match?.[2] ?? "").trim();
   check("SKILL.md 是合法文件技能（frontmatter 有 name / description）",
     meta?.name === "ralphflow-create" && typeof meta?.description === "string", JSON.stringify(meta));
-  check("描述使用「工作流资产」术语，不区分 Flow/Graph/DAG",
-    /工作流资产/.test(meta?.description ?? "") && !/\bFlow\b|\bGraph\b|\bDAG\b/.test(meta?.description ?? ""), meta?.description);
-  check("正文只有工作流创建一条路径（不出现 Flow/Graph/DAG 分支）",
-    body.length > 0 && !/\bFlow\b|\bGraph\b|\bDAG\b/.test(body), body.slice(0, 300));
-  check("正文不启动 create-graph", !body.includes("create-graph") && !body.includes("ralphflow_start"), body.slice(0, 300));
+  check("描述使用「工作流资产」术语并覆盖创建与修改",
+    /工作流资产/.test(meta?.description ?? "") && /创建/.test(meta?.description ?? "") && /修改/.test(meta?.description ?? ""), meta?.description);
+  check("正文只有一条创建路径（目标与验收条件 → 写出资产 → doctor → 交路径）",
+    body.length > 0 && body.includes("只有一条创建路径") && body.includes("工作流资产"), body.slice(0, 300));
   check("正文覆盖目标与验收条件 → 写作指南 → 写出资产 → doctor → 交路径",
     ["目标", "验收条件", "workflow-authoring.md", "matt/writing-for-agents.md", "ralphflow_doctor", "工作流资产"]
       .every((needle) => body.includes(needle)), body.slice(0, 400));

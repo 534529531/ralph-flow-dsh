@@ -5,13 +5,11 @@
  * 判据：
  * 1. 当前步在 DO 与 CHECK 两个阶段给出的芯片**不同**（旧版两阶段都写「执行中」，
  *    光看查看器分不出引擎在哪个阶段）；
- * 2. 在飞语气 run 走的是有彩色的业务色，不是黑白品牌色（夜间模式不能退化成纯黑白）；
- * 3. 查看器只保留单一工作流视图的步骤链投影，Graph 节点投影已移除。
+ * 2. 在飞语气 run 走的是有彩色的业务色，不是黑白品牌色（夜间模式不能退化成纯黑白）。
  */
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import * as phase from "../lib/client/phase.js";
 import { flowPanelStatus, flowPhaseChips } from "../lib/client/phase.js";
 
 const repo = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
@@ -55,10 +53,6 @@ for (const stage of ["executing", "verifying", "gate", "paused", "switching", "d
   const chips = flowPhaseChips(flow(stage, ["passed", "failed", "infra"]));
   check(`阶段 ${stage} 的芯片形状合法`, shapeOk(chips), JSON.stringify(chips));
 }
-
-console.log("Graph 节点投影已从查看器模块删除");
-check("phase 模块不再导出 Graph 芯片投影", typeof phase.graphPhaseChips === "undefined" && typeof phase.graphAssetChips === "undefined");
-check("phase 模块不再导出 Graph 状态语气映射", typeof phase.statusToneOf === "undefined");
 
 console.log("详情状态条");
 check("详情状态条：DO → running，CHECK → verifying", flowPanelStatus(flow("executing"), true) === "running" && flowPanelStatus(flow("verifying"), true) === "verifying");

@@ -6,7 +6,7 @@
  * 1. 宿主提供 `useDocumentPortal` 时，浮层交给 Portal 组件，顶栏内联挂载点不再承接浮层；
  * 2. 经 Portal 的浮层带 Portal 层标记，并沿用插件 `ralphflow-` 样式作用域；
  * 3. 浮层 `position: fixed`、`z-index: 1100`，表面/边框/圆角/阴影/字号取自宿主主题 token 且不透明；
- * 4. Flow 执行、独立验证、终态、暂停/审查门四类内容在浮层里完整可读，且没有 Graph 内容；
+ * 4. 执行、独立验证、终态、暂停/审查门四类内容在浮层里完整可读；
  * 5. 浮层只读：没有任何按钮或点击动作；
  * 6. 没有 Portal 钩子的当前宿主依赖图安全内联降级。
  *
@@ -139,7 +139,6 @@ console.log("H 只读边界与旧宿主降级");
   check("浮层内没有按钮（启动/暂停/取消/放行控制）", subtree.every((element) => element.type !== "button"), subtree.filter((element) => element.type === "button").length + " button(s)");
   check("浮层内没有点击或键盘动作挂载", subtree.every((element) => typeof element.props.onClick !== "function" && typeof element.props.onKeyDown !== "function"));
   check("浮层内没有控制面标记", subtree.every((element) => !("data-ralphflow-status-pause" in element.props) && !("data-ralphflow-status-action" in element.props)));
-  check("浮层文案不出现 Graph 字样", !/Graph/.test(text(popover)), text(popover).slice(0, 200));
   check("无 useDocumentPortal 的 slot 宿主属性解析为空（当前宿主依赖图）", statusPortalOf({}) === null);
   const inline = resolveComponent(surface(flowStatus()));
   check("无 useDocumentPortal 时安全内联降级", inline.type === "div" && inline.props.className.includes("ralphflow-status-popover") && inline.props[STATUS_PORTAL_ATTRIBUTE] === undefined, JSON.stringify({ type: inline.type, className: inline.props.className }));

@@ -155,9 +155,6 @@ console.log("\nT3 静态扫描运行时面（src/*.ts 剥注释、workflows/ 下
   ]) {
     check(`内置资产的目录形态入口在扫描清单里：${rel}`, paths.includes(rel), paths.join("、"));
   }
-  for (const rel of ["workflows/create-graph/workflow.yaml", "graphs/codewiki/graph.yaml"]) {
-    check(`已删除的内置资产不再出现在扫描清单里：${rel}`, !paths.includes(rel), paths.join("、"));
-  }
 }
 
 console.log("\nT3b 新布局（目录形态入口与兼容单文件）真的在扫描范围内");

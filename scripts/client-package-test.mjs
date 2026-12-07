@@ -47,8 +47,8 @@ try {
   assert(evaluatePluginCompatibility(alphaOnly, {}, "0.2.0-rc.2"), "negative: original alpha-only manifest rejects npm latest");
   // These remain host-version constraints, but must not install a second host via npm peers.
   for (const name of Object.keys(pkg.peerDependencies)) assert.equal(pkg.peerDependenciesMeta[name].optional, true);
-  const graph = compose(pkg);
-  assert(JSON.stringify(graph).includes(pkg.name));
+  const composed = compose(pkg);
+  assert(JSON.stringify(composed).includes(pkg.name));
   loadNoticeClient(); // The factory must also materialize and register its client face.
   for (const mutation of [
     (p) => { p.dsh.client.platform = 1; },

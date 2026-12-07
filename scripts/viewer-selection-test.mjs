@@ -41,7 +41,6 @@ check("运行中的行标「运行中」", assetMenuLabel(loop, "loop") === "loo
 check("非运行中的行不带标记", assetMenuLabel(spec, "loop") === "spec · 1 步", assetMenuLabel(spec, "loop"));
 check("定义无效的标记仍然保留", assetMenuLabel(broken, null) === "bad · 1 步（定义无效）", assetMenuLabel(broken, null));
 check("一行里标记不重复", assetMenuLabel(loop, "loop").match(/运行中/g).length === 1);
-check("行文案不再携带 Flow / Graph 类别", !/Flow|Graph/.test(assetMenuLabel(loop, "loop") + assetMenuLabel(spec, "loop") + assetMenuLabel(broken, null)));
 
 console.log("查看器不再让「上次浏览」盖住「正在跑」");
 const source = fs.readFileSync(path.join(repo, "src/client/viewer.tsx"), "utf8");

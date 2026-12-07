@@ -29,7 +29,7 @@ export const REPO = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "
 export function buildPluginCopy(patches, label) {
   const dir = mkTmp(`build-${label}`);
   const srcDir = path.join(dir, "src");
-  // 整个 src/ 递归复制（Graph 与 client 子目录也是插件的一部分）；负对照补丁按
+  // 整个 src/ 递归复制（含 client 子目录）；负对照补丁按
   // 相对 src 的文件名应用，缺锚点由各 patch 自己大声失败。
   fs.cpSync(path.join(REPO, "src"), srcDir, { recursive: true });
   for (const [f, patch] of Object.entries(patches ?? {})) {

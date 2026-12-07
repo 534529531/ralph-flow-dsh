@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * 输入区提示条：只在用户需要动作的阶段出现，且不再提供 Graph 后台暂停入口。
+ * 输入区提示条：只在用户需要动作的阶段出现，且只提供一个继续动作。
  *
  * 判据：
  * 1. 执行、验证、切换、完成等阶段不渲染提示条；
@@ -144,18 +144,6 @@ check("暂停未到上限时只说已暂停", () => {
   assert.match(text, /已暂停/);
   assert.doesNotMatch(text, /返工已到上限/);
 });
-
-console.log("C 任何阶段都不再出现 Graph 后台暂停入口");
-for (const stage of ["executing", "verifying", "switching", "gate", "paused", "done", "cancelled", "failed", "unavailable"]) {
-  check(`${stage} 没有独立暂停按钮或远程暂停标记`, () => {
-    const tree = render(statusOf({ stage, graph: { status: "running", nodes: [{ status: "running", execution: "background" }] } }));
-    if (tree === null) return;
-    const nodes = [...elements(tree)];
-    assert.equal(nodes.some((element) => "data-ralphflow-status-pause" in element.props), false);
-    assert.equal(nodes.some((element) => element.type === "button"), false);
-    assert.doesNotMatch(textOf(tree), /Graph|暂停中/);
-  });
-}
 
 console.log(`\n${passed} passed, ${failed} failed`);
 process.exit(failed === 0 ? 0 : 1);

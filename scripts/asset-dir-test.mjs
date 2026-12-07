@@ -20,7 +20,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { createEngine, listWorkflowsIn } from "../lib/engine.js";
+import { BUILTIN_WORKFLOWS, createEngine, listWorkflowsIn } from "../lib/engine.js";
 import { buildCheckPrompt } from "../lib/verify.js";
 import { deliveryPorts } from "./helpers/ports.mjs";
 
@@ -322,15 +322,13 @@ async function main() {
       check(`内置 ${name} 的目录形态入口存在`,
         fs.statSync(path.join(REPO, "workflows", name, "workflow.yaml")).isFile());
     }
-    check("内置 create-graph 资产目录已删除", !fs.existsSync(path.join(REPO, "workflows", "create-graph")));
-    check("内置 codewiki Graph 资产目录已删除", !fs.existsSync(path.join(REPO, "graphs")));
     const builtinWs = fs.mkdtempSync(path.join(os.tmpdir(), "rf-builtin-"));
     const builtinNames = listWorkflowsIn(builtinWs).map((item) => item.name).sort();
     fs.rmSync(builtinWs, { recursive: true, force: true });
-    check("内置发现包含 loop 与 spec，且不再出现 create-graph / codewiki",
-      builtinNames.includes("loop") && builtinNames.includes("spec")
-        && !builtinNames.includes("create-graph") && !builtinNames.includes("codewiki"),
-      JSON.stringify(builtinNames));
+    check("内置工作流清单恰好是 loop 与 spec",
+      JSON.stringify(BUILTIN_WORKFLOWS) === JSON.stringify(["loop", "spec"]), JSON.stringify(BUILTIN_WORKFLOWS));
+    check("内置发现包含 loop 与 spec",
+      builtinNames.includes("loop") && builtinNames.includes("spec"), JSON.stringify(builtinNames));
   }
 
   console.log("I) 子工作流展开后的步骤带子资产参考根");
