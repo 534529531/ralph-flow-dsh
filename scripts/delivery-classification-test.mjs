@@ -125,9 +125,6 @@ const RUNTIME_CARRIERS = {
     "resetSurface → session.append(user/message, notice, …)": "notice",
     "resetSurface → session.append(user/message, handoff, …)": "directive",
   },
-  "src/graph/engine.ts": {
-    "节点 DO → agent.followup(…)": "directive",
-  },
 };
 
 /** 代码之外的注入点台账（测试替身 / e2e 夹具 / 审计脚本自身），逐条给归类与理由。 */
@@ -147,13 +144,14 @@ const LEDGER = {
   "scripts/skills-surface-test.mjs": "技能面用例替身：真 SkillRegistry/CommandRuntime/SessionTitleService + `steer` 空实现（只记技能注册与命令解析，不投递）",
   "scripts/stop-pause-test.mjs": "停止按钮=暂停用例替身：真 Session + steer/append 记录，模拟宿主 turn/end aborted/user",
   "scripts/status-capsule-test.mjs": "状态胶囊用例替身：cordis `ctx.inject` 替身触发槽位注册，不投递会话消息",
+  "scripts/status-action-test.mjs": "输入区提示条用例替身：cordis `ctx.inject` 替身触发槽位注册，不投递会话消息",
   "smoke-client.mts": "历史客户端冒烟：cordis ctx 替身的 `inject:` 属性，不是会话投递",
 };
 
 console.log("S1 运行期：注入会话的调用点只允许出现在五个载体上，且每个都带 @delivery 标记");
 {
   const carriers = Object.keys(RUNTIME_CARRIERS).sort();
-  check("S1a 运行期出现注入调用点的文件恰好是三个载体文件",
+  check("S1a 运行期出现注入调用点的文件恰好是载体文件",
     JSON.stringify(runtimeFiles) === JSON.stringify(carriers),
     `扫描到 ${JSON.stringify(runtimeFiles)}，期望 ${JSON.stringify(carriers)}`);
 
@@ -211,7 +209,6 @@ console.log("\nS3 运行期投递调用点清单（改了清单就必须来改�
   const expected = {
     // 资产路径与参考根：纯路径推导与提示词片段，不投递任何东西。
     "src/asset-path.ts": { deliverDirective: 0, deliverNotice: 0, deliverRound: 0, notify: 0 },
-    "src/assets.ts": { deliverDirective: 0, deliverNotice: 0, deliverRound: 0, notify: 0 },
     "src/client/definition.ts": { deliverDirective: 0, deliverNotice: 0, deliverRound: 0, notify: 0 },
     "src/client/index.ts": { deliverDirective: 0, deliverNotice: 0, deliverRound: 0, notify: 0 },
     // 阶段投影：纯函数，只把状态翻成芯片，不投递任何东西。
@@ -229,17 +226,7 @@ console.log("\nS3 运行期投递调用点清单（改了清单就必须来改�
     // 3 处 `deliverNotice`：notify 包装 + 手动重置 / 回退的丢弃告知（`manual_reset_dropped` /
     // `rewind_dropped`，两条都绝不静默作废）。
     "src/engine.ts": { deliverDirective: 1, deliverNotice: 3, deliverRound: 0, notify: 19 },
-    "src/facade.ts": { deliverDirective: 0, deliverNotice: 0, deliverRound: 0, notify: 0 },
-    "src/graph/agent-registry.ts": { deliverDirective: 0, deliverNotice: 0, deliverRound: 0, notify: 0 },
-    "src/graph/asset.ts": { deliverDirective: 0, deliverNotice: 0, deliverRound: 0, notify: 0 },
-    "src/graph/assets.ts": { deliverDirective: 0, deliverNotice: 0, deliverRound: 0, notify: 0 },
     // 分支命名：纯函数，集成分支与节点分支共用一份定义，不投递任何东西。
-    "src/graph/branches.ts": { deliverDirective: 0, deliverNotice: 0, deliverRound: 0, notify: 0 },
-    "src/graph/check.ts": { deliverDirective: 0, deliverNotice: 0, deliverRound: 0, notify: 0 },
-    "src/graph/engine.ts": { deliverDirective: 0, deliverNotice: 0, deliverRound: 0, notify: 15 },
-    "src/graph/report.ts": { deliverDirective: 0, deliverNotice: 0, deliverRound: 0, notify: 0 },
-    "src/graph/state.ts": { deliverDirective: 0, deliverNotice: 0, deliverRound: 0, notify: 0 },
-    "src/graph/workspace.ts": { deliverDirective: 0, deliverNotice: 0, deliverRound: 0, notify: 0 },
     "src/index.ts": { deliverDirective: 0, deliverNotice: 1, deliverRound: 1, notify: 0 },
     "src/message-source.ts": { deliverDirective: 0, deliverNotice: 0, deliverRound: 0, notify: 0 },
     // 路径解析：纯函数（项目根 / 用户根），不投递任何东西。
@@ -255,9 +242,9 @@ console.log("\nS3 运行期投递调用点清单（改了清单就必须来改�
     "src/status-service.ts": { deliverDirective: 0, deliverNotice: 0, deliverRound: 0, notify: 0 },
     // 结构化终态记录：纯文件 I/O（原子落盘 / 移除），不投递任何东西。
     "src/terminal.ts": { deliverDirective: 0, deliverNotice: 0, deliverRound: 0, notify: 0 },
-    "src/tools.ts": { deliverDirective: 8, deliverNotice: 0, deliverRound: 0, notify: 0 },
+    "src/tools.ts": { deliverDirective: 4, deliverNotice: 0, deliverRound: 0, notify: 0 },
     "src/typert.ts": { deliverDirective: 0, deliverNotice: 0, deliverRound: 0, notify: 0 },
-    // 未完成项归一化：纯函数，两个引擎共用，不投递任何东西。
+    // 未完成项归一化：纯函数，不投递任何东西。
     "src/unfinished.ts": { deliverDirective: 0, deliverNotice: 0, deliverRound: 0, notify: 0 },
     "src/verifier-preset.ts": { deliverDirective: 0, deliverNotice: 0, deliverRound: 0, notify: 0 },
     "src/verify.ts": { deliverDirective: 0, deliverNotice: 0, deliverRound: 0, notify: 0 },

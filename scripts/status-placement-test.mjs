@@ -40,7 +40,7 @@ const fits = (placement, measured, vp) => {
 const isElement = (value) => value !== null && typeof value === "object" && typeof value.type !== "undefined" && value.props;
 const resolveComponent = (element) => typeof element?.type === "function" ? resolveComponent(element.type(element.props)) : element;
 const flowStatus = {
-  id: "run-flow", kind: "flow", workflow: "loop", task: "浮层定位与视口边界夹紧", step: "implement",
+  id: "run-flow", workflow: "loop", task: "浮层定位与视口边界夹紧", step: "implement",
   stage: "executing", hint: "", failures: 1, maxFailures: 3, updatedAt: "2026-12-04T00:00:00Z", report: null,
   steps: [], votes: [], recent: [],
 };

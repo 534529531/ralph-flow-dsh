@@ -1,9 +1,10 @@
 /**
  * v2.7.0 发布验收（#22）：把已实现的 `verifier_progress` 能力作为一次向后兼容的
- * minor 版本交付给下游。
+ * minor 版本交付给下游。发布说明与能力属于 v2.7.0；包版本在后续补丁发版里继续递增
+ * 到 2.7.1，所以「当前包版本」与「v2.7.0 发布说明内容」分开断言。
  *
  * 验收面选在**发布接缝**上，不碰引擎内部：
- *   1. `package.json` / `package-lock.json` 的版本是 2.7.0，公开契约与 2.6.0 逐项一致
+ *   1. `package.json` / `package-lock.json` 的版本是 2.7.1，公开契约与 2.6.0 逐项一致
  *      （工具/命令/工作流 YAML 方言不在本测试里重验，由既有 `*-test.mjs` 套件钉住）；
  *   2. 面向使用者的文档说明 `verifier_progress` 事件、字段与精简元数据约束，并与既有
  *      执行日志文档互链；
@@ -20,8 +21,10 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
-/** 本单发布目标版本；下一次发版时把文件名、本行与 `docs/releases/v<版本>.md` 一起更新。 */
-const VERSION = "2.7.0";
+/** 发布说明对应的版本（v2.7.0 引入 verifier_progress）；发布说明按它归档。 */
+const RELEASE_VERSION = "2.7.0";
+/** 当前包版本：v2.7.1 补丁发版在 2.7.0 基础上递增，package.json / lock / 打包产物三处必须逐字一致。 */
+const VERSION = "2.7.1";
 const readJson = (rel) => JSON.parse(fs.readFileSync(path.join(ROOT, rel), "utf-8"));
 const readText = (rel) => fs.readFileSync(path.join(ROOT, rel), "utf-8");
 
@@ -47,9 +50,9 @@ const pkg = readJson("package.json");
 const lock = readJson("package-lock.json");
 
 // ── 1. 版本 ────────────────────────────────────────────────────────────────
-check("package.json 版本为 2.7.0", pkg.version === VERSION, `实际 ${pkg.version}`);
-check("package-lock.json 顶层版本为 2.7.0", lock.version === VERSION, `实际 ${lock.version}`);
-check("package-lock.json 根包版本为 2.7.0", lock.packages?.[""]?.version === VERSION, `实际 ${lock.packages?.[""]?.version}`);
+check("package.json 版本为 2.7.1", pkg.version === VERSION, `实际 ${pkg.version}`);
+check("package-lock.json 顶层版本为 2.7.1", lock.version === VERSION, `实际 ${lock.version}`);
+check("package-lock.json 根包版本为 2.7.1", lock.packages?.[""]?.version === VERSION, `实际 ${lock.packages?.[""]?.version}`);
 
 // ── 2. 公开契约无破坏性变化 ──────────────────────────────────────────────────
 check("运行时依赖仍只有 js-yaml（零新增依赖）", sameJson(pkg.dependencies, { "js-yaml": "^4.1.1" }), JSON.stringify(pkg.dependencies));
@@ -63,8 +66,9 @@ const EXPECTED_EXPORTS = {
 check("exports 公开入口未变", sameJson(pkg.exports, EXPECTED_EXPORTS), JSON.stringify(pkg.exports));
 check("main / types 未变", pkg.main === "lib/index.js" && pkg.types === "lib/index.d.ts", `${pkg.main} / ${pkg.types}`);
 
-const EXPECTED_FILES = ["lib", "workflows", "graphs", "cordis.patch.yml", "README.md", "skills"];
-check("发布 files 清单未变（仍是构建产物 + 资产）", sameJson([...(pkg.files ?? [])].sort(), [...EXPECTED_FILES].sort()), JSON.stringify(pkg.files));
+// #37 发布包表面收敛：files 清单移除已删除的 `graphs` 资产目录，只保留构建产物与单一工作流资产。
+const EXPECTED_FILES = ["lib", "workflows", "cordis.patch.yml", "README.md", "skills"];
+check("发布 files 清单收敛为构建产物 + 单一工作流资产", sameJson([...(pkg.files ?? [])].sort(), [...EXPECTED_FILES].sort()), JSON.stringify(pkg.files));
 
 const DSH_PEER_RANGE = "^0.2.0-rc.2 || ^0.2.1-rc.2 || ^0.2.2-alpha.2 || 0.2.2-rc.3";
 const EXPECTED_PEERS = [
@@ -106,17 +110,17 @@ check("how-it-works.md 互链到命令参考的事件字段", /commands\.md#veri
 check("README 能力表向使用者提到 verifier_progress", /日志与报告[^\n]*verifier_progress/.test(readme));
 
 // ── 4. 发布说明 ─────────────────────────────────────────────────────────────
-const NOTES_REL = "docs/releases/v2.7.0.md";
+const NOTES_REL = `docs/releases/v${RELEASE_VERSION}.md`;
 const notes = fs.existsSync(path.join(ROOT, NOTES_REL)) ? readText(NOTES_REL) : "";
-check("发布说明 docs/releases/v2.7.0.md 已准备", notes.length > 0);
+check(`发布说明 docs/releases/v${RELEASE_VERSION}.md 已准备`, notes.length > 0);
 check("发布说明写明新增 verifier_progress 事件", notes.includes("verifier_progress"));
 check("发布说明列出关键字段与精简元数据约束", ["checkIndex", "kind", "tool", "isError"].every((f) => notes.includes(f)) && /不落盘|不记录/.test(notes) && /工具输出/.test(notes) && /推理正文/.test(notes));
 check("发布说明给出向后兼容结论", /无破坏性变更|向后兼容/.test(notes));
-check("发布说明给出下游 ralph-AFK 精确升锁版本", /ralph-AFK/.test(notes) && notes.includes(VERSION));
-check("发布说明给出发布后版本校验命令", notes.includes(`npm view ralphflow-dsh@${VERSION} version`));
+check("发布说明给出下游 ralph-AFK 精确升锁版本", /ralph-AFK/.test(notes) && notes.includes(RELEASE_VERSION));
+check("发布说明给出发布后版本校验命令", notes.includes(`npm view ralphflow-dsh@${RELEASE_VERSION} version`));
 check("发布说明如实列出 2.6.0 以来的运行期变更（含归档拼回保留份）", /自 v2\.6\.0 以来的运行期变更/.test(notes) && /归档/.test(notes) && /(拼回|轮转保留份)/.test(notes));
 check("发布说明不再声称本版本仅提升版本或归档机制未变", !/仅提升包版本/.test(notes) && !/归档机制未变/.test(notes));
-check("发布说明可从文档入口找到", readText("docs/README.md").includes("releases/v2.7.0.md"));
+check("发布说明可从文档入口找到", readText("docs/README.md").includes(`releases/v${RELEASE_VERSION}.md`));
 
 // ── 5. 发布包由构建产物组成且包含本能力 ──────────────────────────────────────
 const NPM = process.platform === "win32" ? "npm.cmd" : "npm";
@@ -138,7 +142,7 @@ try {
   check("解包发布包成功", tar.status === 0, (tar.stderr || "").slice(-300));
 
   const packedPkg = JSON.parse(fs.readFileSync(path.join(unpack, "package", "package.json"), "utf-8"));
-  check("包内 package.json 版本为 2.7.0", packedPkg.name === "ralphflow-dsh" && packedPkg.version === VERSION, `${packedPkg.name}@${packedPkg.version}`);
+  check("包内 package.json 版本为 2.7.1", packedPkg.name === "ralphflow-dsh" && packedPkg.version === VERSION, `${packedPkg.name}@${packedPkg.version}`);
   check("包内是构建产物 lib/（不含 src/）", fs.existsSync(path.join(unpack, "package", "lib", "index.js")) && !fs.existsSync(path.join(unpack, "package", "src")));
 
   const verifyJs = path.join(unpack, "package", "lib", "verify.js");

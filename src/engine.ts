@@ -25,6 +25,7 @@ import {
 import {
   FLOW_ENTRY_FILE,
   assetCandidates,
+  assetEntryAt,
   assetReferenceSection,
   assetRootOf,
   discoverAssetsIn,
@@ -40,7 +41,7 @@ import {
   writeTerminalRecord,
 } from "./terminal.js";
 import { OWNER_HEARTBEAT_REFRESH_MS, ownerAlive, ownerRecheckMs, runtimeId, stampOwner } from "./owner.js";
-import type { WorkflowStatus } from "./status-contract.js";
+import type { ViewerAsset, WorkflowStatus } from "./status-contract.js";
 import type { WorkflowUiRef } from "./message-source.js";
 import {
   MAX_VOTERS,
@@ -850,11 +851,6 @@ export interface Verdict {
   agent_id?: string;
   step_id: string;
   ts: string;
-  /** Graph CHECK：逐条判据的取证（Flow 不用）。 */
-  evidence?: Array<{ criterion: string; passed: boolean; evidence: string }>;
-  /** Graph CHECK：判定属于哪个节点 / attempt（一套判定账本，靠 scope 区分）。 */
-  node_id?: string;
-  attempt_id?: string;
 }
 
 export interface Delegation {
@@ -1185,24 +1181,6 @@ export interface EnginePorts {
   logMaxBytes?: number;
 }
 
-/**
- * Graph CHECK 的事实输入。**执行者自述仍然不进来**（T1）：这里只有任务、判据、冻结产物、
- * 声明输入与工作区变更快照。判定由 `verify.ts` 的同一条验证者运行时产生。
- */
-export interface GraphVerifyScope {
-  nodeId: string;
-  attemptId: string;
-  doInstruction: string;
-  artifact: { path: string; sha256: string; size: number } | null;
-  inputs: Array<{ label: string; path: string }>;
-  workspacePath?: string;
-  workspaceChangesPath?: string;
-  criteriaText: string;
-  criteria: string[];
-  checkMode: "custom";
-  checkVersion: string;
-}
-
 export interface VerifyRequest {
   instId: string;
   step: StepDef;
@@ -1232,11 +1210,6 @@ export interface VerifyRequest {
    * 继承**父级** provider/model——即发起会话的当前模型（不是 provider/部署默认）。
    */
   model?: { providerID: string; modelID: string };
-  /**
-   * Graph CHECK 的事实范围。有它时验证者提示词走 Graph 变体（判据逐条取证），
-   * 判定仍由 `ports.verify` 返回；Flow 请求不写它，行为逐字不变。
-   */
-  graph?: GraphVerifyScope;
   /**
    * 资产入口文件路径（子工作流展开后的步骤用它自己的入口）。参考根 = 它所在目录；CHECK
    * 提示词据此注入与 DO **同一段**「资产目录」，判据才允许写成「按 `format.md` 的 schema」
@@ -1417,7 +1390,7 @@ export function listWorkflowsIn(workspace: string, runtime: RuntimeOptions = {})
   const found = new Map<string, string>(); // name → 入口文件路径（项目根优先，其次用户级，最后内置；无头时只剩后两者）
   // 无头运行的工作流来源隔离与引擎加载面同一条规则：只认用户级与内置。
   const headless = headlessModeEnabled(runtime.ignoreWorkspaceWorkflows);
-  for (const dir of assetSearchDirs(workspace, "workflows", headless)) {
+  for (const dir of assetSearchDirs(workspace, headless)) {
     for (const [name, file] of discoverAssetsIn(dir, FLOW_ENTRY_FILE)) {
       if (!found.has(name)) found.set(name, file);
     }
@@ -1438,7 +1411,7 @@ export function listWorkflowsIn(workspace: string, runtime: RuntimeOptions = {})
 }
 
 export function createEngine(projectDir: string, ports: EnginePorts, runtime: RuntimeOptions = {}) {
-  // 运行态布局只有一处解析（外部状态目录 / 无头模式都在这里落定）：Flow 与 Graph 共用同一份
+  // 运行态布局只有一处解析（外部状态目录 / 无头模式都在这里落定）：所有实例共用同一份
   // 根，报告、产出、实例目录绝不会一半在项目根、一半在外部目录。
   const layout = resolveRalphFlowLayout(projectDir, runtime);
   const root = layout.root;
@@ -1716,11 +1689,35 @@ export function createEngine(projectDir: string, ports: EnginePorts, runtime: Ru
    */
   const CALL_POINT_KEYS = new Set(["id", "desc", "do", "input", "output", "workflow", "on_pass", "on_fail", "max_fail_count", "reset"]);
   const KNOWN_WF_KEYS = new Set(["kind", "description", "manual_step", "adversarial_check", "auto_reset", "steps"]);
+  /** 已移除 Graph 的顶层字段：出现即硬拒绝（顶层节点列表、节点依赖、并行调度）。 */
+  const GRAPH_TOP_LEVEL_KEYS = ["nodes", "depends_on", "dependsOn", "dependencies", "parallel"] as const;
+  /** 已移除 Graph 的步骤字段：节点依赖与并行执行（普通工作流没有这些语义）。 */
+  const GRAPH_STEP_KEYS = ["depends_on", "dependsOn", "dependencies", "execution", "parallel"] as const;
+
+  /**
+   * 识别旧 Graph 定义字段（不看 `kind`）：顶层节点列表 / 节点依赖 / 并行调度键。
+   * 返回第一条命中字段的人话位置；没有命中返回 undefined。
+   */
+  function graphDefinitionFieldOf(doc: Record<string, unknown>): string | undefined {
+    for (const key of GRAPH_TOP_LEVEL_KEYS) {
+      if (Object.prototype.hasOwnProperty.call(doc, key)) return `顶层 \`${key}\``;
+    }
+    if (!Array.isArray(doc.steps)) return undefined;
+    for (const raw of doc.steps) {
+      if (!raw || typeof raw !== "object" || Array.isArray(raw)) continue;
+      const step = raw as Record<string, unknown>;
+      const id = typeof step.id === "string" && step.id.trim() !== "" ? step.id : "?";
+      for (const key of GRAPH_STEP_KEYS) {
+        if (Object.prototype.hasOwnProperty.call(step, key)) return `步骤 \`${id}\` 的 \`${key}\``;
+      }
+    }
+    return undefined;
+  }
 
   function knownWorkflowDirs(): string[] {
     // 单根：本项目根的工作流目录 + 用户级目录（内置工作流不落盘，由 builtinWorkflowPath 回落）。
     // 无头运行只认用户级与内置：受管业务仓库里放同名文件不能覆盖工厂内置 Flow。
-    return assetSearchDirs(projectDir, "workflows", headless);
+    return assetSearchDirs(projectDir, headless);
   }
 
   /** 「工作流能放哪」的文案：无头模式不把作者引向被忽略的项目资产目录。 */
@@ -1759,8 +1756,12 @@ export function createEngine(projectDir: string, ports: EnginePorts, runtime: Ru
    *
    * `ctx` 只在**作为子工作流被展开**时传入（携带调用链、继承的验证模型、共享的展开计数器）；
    * 用户/工具直接加载某个工作流时不传，行为与改造前逐字一致（无调用点的工作流零差异）。
+   *
+   * `sourceFile` 只在**按路径诊断**时传入：路径入口必须读取所给文件的真实内容，不能拿
+   * `name` 再按「项目级 → 用户级 → 内置」解析一遍 —— 同名资产会遮蔽目标，旧 Graph 路径
+   * 也会被误报成「未找到工作流」而拿不到 v3.0 移除硬错误。
    */
-  function loadWorkflow(name: string, ctx?: SubWorkflowLoadCtx): { def: WorkflowDef | null; problems: string[]; warnings: string[] } {
+  function loadWorkflow(name: string, ctx?: SubWorkflowLoadCtx, sourceFile?: string): { def: WorkflowDef | null; problems: string[]; warnings: string[] } {
     const problems: string[] = [];
     const warnings: string[] = [];
     /** 展开计数器：整条调用链共享，任一层的超限都立刻被读到（超了就地中止，绝不先展开完再说） */
@@ -1784,18 +1785,29 @@ export function createEngine(projectDir: string, ports: EnginePorts, runtime: Ru
       + `子工作流按调用点**就地展开**（同一个子工作流被多个调用点引用会重复展开），请缩减调用点数量或子工作流规模。`;
     let raw: string | undefined;
     let usedPath: string | undefined;
-    for (const p of workflowPaths(name)) {
+    if (sourceFile !== undefined) {
+      // 路径入口的唯一目标就是**这个文件**：直接读它，不参与按名字的来源解析。
       try {
-        if (fs.statSync(p).isFile()) { raw = fs.readFileSync(p, "utf-8"); usedPath = p; break; }
-      } catch {}
-    }
-    if (raw === undefined) {
-      const p = builtinWorkflowPath(name);
-      if (p) { try { raw = fs.readFileSync(p, "utf-8"); usedPath = p; } catch {} }
-    }
-    if (raw === undefined) {
-      problems.push(`未找到工作流 "${name}"。把资产放到 ${workflowPlacementText("<name>")} 即可被加载。`);
-      return { def: null, problems, warnings };
+        raw = fs.readFileSync(sourceFile, "utf-8");
+        usedPath = sourceFile;
+      } catch (e) {
+        problems.push(`${sourceFile} 无法读取：${e instanceof Error ? e.message : String(e)}`);
+        return { def: null, problems, warnings };
+      }
+    } else {
+      for (const p of workflowPaths(name)) {
+        try {
+          if (fs.statSync(p).isFile()) { raw = fs.readFileSync(p, "utf-8"); usedPath = p; break; }
+        } catch {}
+      }
+      if (raw === undefined) {
+        const p = builtinWorkflowPath(name);
+        if (p) { try { raw = fs.readFileSync(p, "utf-8"); usedPath = p; } catch {} }
+      }
+      if (raw === undefined) {
+        problems.push(`未找到工作流 "${name}"。把资产放到 ${workflowPlacementText("<name>")} 即可被加载。`);
+        return { def: null, problems, warnings };
+      }
     }
     raw = raw.replace(/^\uFEFF/, "");
     let doc: any;
@@ -1810,15 +1822,28 @@ export function createEngine(projectDir: string, ports: EnginePorts, runtime: Ru
       return { def: null, problems, warnings };
     }
     for (const k of Object.keys(doc)) {
+      // 旧 Graph 字段下面有专用硬错误，不能先被「未知键已忽略」抢先误导。
+      if ((GRAPH_TOP_LEVEL_KEYS as readonly string[]).includes(k)) continue;
       if (!KNOWN_WF_KEYS.has(k)) warnings.push(`顶层键 \`${k}\` 本版本未支持，已忽略。`);
     }
-    // ── kind / 目录一致性（design §2.1；目录分派在加载器，这里兜住直接按名字加载的路径）──
-    if (Object.prototype.hasOwnProperty.call(doc, "nodes")) {
-      problems.push(`${usedPath} 含有 \`nodes\`：Graph 资产只放 graphs/ 目录，且必须用 Graph 校验器加载。`);
+    // ── 旧 Graph 定义：v3.0 已移除，必须给出明确的硬错误（不是晦涩的 YAML / 必填字段报错）──
+    const graphField = graphDefinitionFieldOf(doc as Record<string, unknown>);
+    if (doc.kind === "graph" || graphField !== undefined) {
+      const what = doc.kind === "graph" ? "顶层 `kind: graph`" : graphField!;
+      problems.push(
+        `${usedPath} 是旧 Graph 定义（${what}）：Graph 已在 v3.0 移除，不再有 Graph 运行时，也不再识别 Graph 资产目录。`
+        + `请把它改写成工作流资产（\`workflows/<名字>/workflow.yaml\`，步骤用 \`on_pass\` / \`on_fail\` 串行编排），或直接删除该文件。`,
+      );
       return { def: null, problems, warnings };
     }
-    if (doc.kind !== undefined && doc.kind !== null && doc.kind !== "flow") {
-      problems.push(`${usedPath} 的 \`kind\` 是 ${describeValueKind(doc.kind)}：workflows/ 目录只接受 Flow 资产（\`kind: flow\` 或省略）。Graph 资产请放到 graphs/。`);
+    // ── 遗留 `kind` 字段：flow 放行且只给一条温和告警；其它值硬错误并指路 ──────────
+    if (doc.kind === "flow") {
+      warnings.push(`${usedPath} 的顶层 \`kind: flow\` 已无需声明：v3.0 起工作流是唯一资产类型，这个字段可以删去。`);
+    } else if (doc.kind !== undefined && doc.kind !== null) {
+      problems.push(
+        `${usedPath} 的 \`kind\` 是 ${describeValueKind(doc.kind)}：v3.0 起工作流资产不再用 \`kind\` 区分类型（Graph 已在 v3.0 移除），`
+        + `请删去 \`kind\` 或改写成工作流资产；旧 Graph 定义请直接删除该文件。`,
+      );
       return { def: null, problems, warnings };
     }
     const stepsRaw = doc.steps;
@@ -2253,8 +2278,9 @@ export function createEngine(projectDir: string, ports: EnginePorts, runtime: Ru
     try {
       const s = JSON.parse(fs.readFileSync(statePath(instId), "utf-8"));
       if (!s || typeof s !== "object") return null;
-      // 一个 instances/ 目录装两类实例（design §3.1）：Flow 引擎只读自己这一类。
-      // Graph 状态由 graph/state.ts 读；这里返回 null 让 listInstances/uiStatus 自然跳过。
+      // v3.0 已移除 Graph：旧工作区可能残留 `kind: "graph"` 的 state.json。
+      // 这里在**读盘边界**安全跳过（返回 null），活跃实例列表、状态查询、崩溃恢复与
+      // 无头运行因此都不会把旧 Graph 实例当成实例，也不会崩溃。
       if (s.kind === "graph") return null;
       s.delegations ??= [];
       s.verdicts ??= [];
@@ -3875,7 +3901,7 @@ export function createEngine(projectDir: string, ports: EnginePorts, runtime: Ru
     if (!task?.trim()) return { ok: false, text: "缺少任务描述。示例：`/ralphflow-start loop 修复登录模块的空指针`。" };
     const mine = activeInstanceOfSession(sessionId);
     if (mine) {
-      return { ok: false, text: `当前会话已有活跃实例 \`${mine.id}\`（${mine.state.workflow_name} · ${mine.state.current_step}）。用 \`/ralphflow-continue\` 继续，或 \`/ralphflow-cancel\` 取消。` };
+      return { ok: false, text: `当前会话已有活跃实例 \`${mine.id}\`。用 \`/ralphflow-continue\` 继续，或 \`/ralphflow-cancel\` 取消。` };
     }
     ensureLayout();
     const { def: wf, problems, warnings } = loadWorkflow(workflowName.trim());
@@ -5004,8 +5030,12 @@ export function createEngine(projectDir: string, ports: EnginePorts, runtime: Ru
         issues.push(`实例 \`${id}\` 的 state.json 损坏（${msg(err)}）—— 该实例无法恢复，确认无需保留后可删除整个目录`);
         continue;
       }
-      // Graph 实例完成后**有意保留**（design §3.3）：不是「已结束但未销毁」的异常。
-      if ((parsed as { kind?: unknown }).kind === "graph") continue;
+      // 旧 Graph 实例是已移除功能的残留：如实报告并提示**手动**清理，绝不自动删除（读盘边界）。
+      // 这里同时承担「不静默放行」：doctor 必须让用户看见残留，而不是把它当成正常实例。
+      if ((parsed as { kind?: unknown }).kind === "graph") {
+        issues.push(`实例目录 \`${label}\` 是已移除功能（Graph）的残留：v3.0 起不再加载 Graph 运行时，任何工具都不会把它当成实例。doctor 只报告、不删除；确认无需保留后可手动删除整个目录`);
+        continue;
+      }
       if ((parsed as { active?: unknown }).active === false) {
         issues.push(`实例 \`${id}\` 已结束但目录未被销毁（可能是报告归档失败）。先确认报告是否已生成，再决定是否删除该目录`);
       }
@@ -5019,16 +5049,8 @@ export function createEngine(projectDir: string, ports: EnginePorts, runtime: Ru
     const artifactsLabel = displayPath(projectDir, artifactsDir, externalState);
     const claimed = new Set<string>();
     for (const { state } of listInstances()) if (state.artifacts_dir_name) claimed.add(state.artifacts_dir_name);
-    // Graph 实例与 Flow 共用 artifacts/；它们的产出目录同样不是孤儿（kind 只作数据读取）。
-    try {
-      for (const entry of fs.readdirSync(instancesDir, { withFileTypes: true })) {
-        if (!entry.isDirectory()) continue;
-        try {
-          const parsed = JSON.parse(fs.readFileSync(path.join(instancesDir, entry.name, "state.json"), "utf-8")) as { kind?: unknown; artifacts_dir_name?: unknown };
-          if (parsed.kind === "graph" && typeof parsed.artifacts_dir_name === "string") claimed.add(parsed.artifacts_dir_name);
-        } catch {}
-      }
-    } catch {}
+    // v3.0 已移除 Graph：旧 Graph 状态的产出目录**不再被认领**（它没有对应的实例），
+    // 因此会如实出现在孤儿报告里；正常活跃实例与已归档报告的产出目录照旧认领。
     for (const h of listHistory()) if (h.artifactsDirName) claimed.add(h.artifactsDirName);
     let entries: Array<{ name: string; isDirectory(): boolean }> = [];
     try { entries = fs.readdirSync(artifactsDir, { withFileTypes: true }); } catch { return issues; }
@@ -5040,7 +5062,7 @@ export function createEngine(projectDir: string, ports: EnginePorts, runtime: Ru
   }
 
   /** 诊断（ralphflow_doctor）：工作流定义 + 实例状态，坏文件 fail-fast 说人话 */
-  function diagnose(): ToolResult {
+  function diagnoseAll(): ToolResult {
     const wfs = listWorkflows();
     const lines = ["## 工作流诊断", ""];
     if (wfs.length === 0) lines.push("（没有工作流）");
@@ -5085,6 +5107,138 @@ export function createEngine(projectDir: string, ports: EnginePorts, runtime: Ru
   }
 
   /**
+   * 目录形态的旧 Graph 资产（`graphs/<名字>/graph.yaml`）作为诊断目标。
+   *
+   * v3.0 不再识别 Graph 资产目录，它们不参与发现、加载或启动；但按工作区路径做单目标诊断时，
+   * 这类目录仍然真实存在，必须交给加载器给出「Graph 已在 v3.0 移除」硬错误（#34），
+   * 而不是含糊地报「里没有 workflow.yaml」。这里只生成诊断入口，不恢复任何 Graph 运行时。
+   */
+  function legacyGraphDiagnosisTarget(target: string): { file: string; name: string } | undefined {
+    try { if (!fs.statSync(target).isDirectory()) return undefined; } catch { return undefined; }
+    const file = path.join(target, "graph.yaml");
+    try { if (!fs.statSync(file).isFile()) return undefined; } catch { return undefined; }
+    return { file, name: path.basename(target) };
+  }
+
+  /** `file` 是否位于 `dir` 之下（用于识别被无头模式忽略的项目级资产路径）。 */
+  function insideDir(file: string, dir: string): boolean {
+    const relative = path.relative(path.resolve(dir), path.resolve(file));
+    return relative !== "" && !relative.startsWith("..") && !path.isAbsolute(relative);
+  }
+
+  /**
+   * 单目标诊断：工作流名，或工作区/用户级的资产路径（入口文件或资产目录）。
+   *
+   * 来源规则与加载面一致：无头运行时按项目级路径诊断只会验证一份**不会被用**的定义，
+   * 所以直接说清它被忽略并指向用户级目录。
+   */
+  function diagnoseTarget(target: string): ToolResult {
+    const absolute = path.isAbsolute(target) ? target : path.resolve(projectDir, target);
+    if (headless) {
+      const ignoredDir = assetSearchDirs(projectDir, false)[0];
+      if (ignoredDir && insideDir(absolute, ignoredDir)) {
+        return {
+          ok: false,
+          text: `无头运行忽略项目级工作流资产：\`${target}\` 在 \`${ignoredDir}\` 下，不会被发现、校验或启动。把资产放到用户级目录（\`${globalWorkflowsDirOf()}\`）再诊断。`,
+        };
+      }
+    }
+    // 1) 路径：工作区相对/绝对均可；入口文件、资产目录，或需要给出移除说明的旧 Graph 目录。
+    const entry = assetEntryAt(absolute) ?? legacyGraphDiagnosisTarget(absolute);
+    if (entry) {
+      // 按路径诊断 = 诊断**这个入口文件**：把 entry.file 交给加载器，不用 name 再解析一次。
+      const loaded = loadWorkflow(entry.name, undefined, entry.file);
+      const valid = !!loaded.def && loaded.problems.length === 0;
+      const lines = [
+        `## 工作流资产诊断：\`${target}\``,
+        "",
+        `- 路径：\`${entry.file}\``,
+        `- 名字：\`${entry.name}\``,
+        "",
+        ...(valid ? ["- ✅ 定义有效"] : ["- ❌ 定义无效", ...loaded.problems.map((problem) => `  - ${problem}`)]),
+        ...(loaded.warnings.length ? ["", "### 告警", ...loaded.warnings.map((warning) => `- ⚠️ ${warning}`)] : []),
+        "",
+        "结论：所有 ❌ 项即阻塞项，修复后重跑本命令直至全部 ✅。",
+      ];
+      return { ok: valid, text: lines.join("\n") };
+    }
+    let isDirectory = false;
+    try { isDirectory = fs.statSync(absolute).isDirectory(); } catch {}
+    if (isDirectory) {
+      return {
+        ok: false,
+        text: `❌ \`${target}\` 里没有 \`workflow.yaml\`：资产是目录加固定入口（\`workflows/<名字>/workflow.yaml\`，单文件形态 \`workflows/<名字>.yaml\` 也识别）。`,
+      };
+    }
+
+    // 2) 工作流名。
+    const loaded = loadWorkflow(target);
+    const valid = !!loaded.def && loaded.problems.length === 0;
+    const lines = [
+      `## 工作流资产诊断：\`${target}\``,
+      "",
+      ...(valid ? ["- ✅ 定义有效"] : ["- ❌ 定义无效", ...loaded.problems.map((problem) => `  - ${problem}`)]),
+      ...(loaded.warnings.length ? ["", "### 告警", ...loaded.warnings.map((warning) => `- ⚠️ ${warning}`)] : []),
+      "",
+      "结论：所有 ❌ 项即阻塞项，修复后重跑本命令直至全部 ✅。",
+    ];
+    return { ok: valid, text: lines.join("\n") };
+  }
+
+  /** 诊断入口：带目标 = 只诊断该工作流名/工作区路径；不带 = 全部资产与实例。 */
+  function diagnose(target?: string): ToolResult {
+    const trimmed = typeof target === "string" ? target.trim() : "";
+    return trimmed ? diagnoseTarget(trimmed) : diagnoseAll();
+  }
+
+  // ─── 只读查看器目录（引擎直接产出，不再经过门面）────────────────────────
+  let catalogCache: { at: number; value: ViewerAsset[] } | null = null;
+
+  /** 只读查看器资产目录：每个工作流资产给出步骤链与 DO/CHECK，短周期缓存。 */
+  function viewerCatalog(): ViewerAsset[] {
+    if (catalogCache && Date.now() - catalogCache.at < 5000) return catalogCache.value;
+    try {
+      const value = buildViewerCatalog();
+      catalogCache = { at: Date.now(), value };
+      return value;
+    } catch {
+      // 只读面绝不能因为某个坏资产/权限错误把宿主状态流打断：空目录比崩溃好。
+      return [];
+    }
+  }
+
+  function buildViewerCatalog(): ViewerAsset[] {
+    const entries = listWorkflows();
+    // 目录是只读面的一个整体：只要有一个资产**读不出来**（坏 YAML / 权限错误 / 引用的资产目录缺失），
+    // 就整份降级为空目录，绝不把半份目录送进状态流。下一次读取会重试，资产修好即恢复。
+    // 仅仅是定义校验不通过（例如无头运行拒绝人工审查门）仍按无效资产列出，由查看器显示原因。
+    const unreadable = entries.find((entry) => entry.invalid && entry.problems.some((problem) =>
+      problem.includes("YAML 解析失败") || problem.includes("未找到工作流") || problem.includes("无法加载")));
+    if (unreadable) throw new Error(`workflow asset unreadable: ${unreadable.name}`);
+    return entries.map((entry) => {
+      const loaded = loadWorkflow(entry.name);
+      const manual = new Set(loaded.def?.manual_step ?? []);
+      return {
+        name: entry.name,
+        description: entry.desc,
+        invalid: entry.invalid,
+        problems: entry.problems,
+        steps: (loaded.def?.steps ?? []).map((step) => ({
+          id: step.id,
+          description: step.desc ?? "",
+          do: step.do ?? "",
+          checks: step.check ? [step.check] : (step.check_voting ?? []).map((voter) => voter.check),
+          input: step.input ?? "",
+          output: step.output ?? "",
+          onPass: step.on_pass ?? "",
+          onFail: step.on_fail ?? "",
+          manual: manual.has(step.id),
+        })),
+      };
+    });
+  }
+
+  /**
    * 插件加载/进程重启：只处理「需要属主却没有属主」的实例（不隐式继续、不隐式通过）。
    *
    * 判据是**实例心跳**（`owner.ts`）：
@@ -5102,7 +5256,7 @@ export function createEngine(projectDir: string, ports: EnginePorts, runtime: Ru
         markOwnerLost(id);
         continue;
       }
-      // 心跳的属主就是本进程（例如同进程里另一个 facade 正在驱动它）：我们知道自己活着，
+      // 心跳的属主就是本进程（例如同进程里另一个引擎实例正在驱动它）：我们知道自己活着，
       // 不必再复查，更不会把它判死。
       if (state.owner_runtime === runtimeId()) continue;
       scheduleOwnerRecheck(id, state.owner_heartbeat_at ?? 0);
@@ -5111,7 +5265,7 @@ export function createEngine(projectDir: string, ports: EnginePorts, runtime: Ru
 
   /**
    * 把「属主已失联」落盘：暂停（host_restarted），并清掉不可能回来的在飞委派。
-   * **同步**写：restore() 在 facade 创建时调用，调用方读完状态就要看到结果；
+   * **同步**写：restore() 在引擎创建时调用，调用方读完状态就要看到结果；
    * 这个实例不在本运行时的 driving 集合里，没有同实例的并发写要排队。
    */
   function markOwnerLost(instId: string): void {
@@ -5195,7 +5349,7 @@ export function createEngine(projectDir: string, ports: EnginePorts, runtime: Ru
     }) : [];
     const hint = stage === "unavailable" ? "状态或报告不可用，请用 /ralphflow-doctor 检查。" : stage === "switching" ? "正在切换步骤或准备本步上下文。" : stage === "executing" ? "执行阶段，等待本步交卷。"
       : (nextActionHint(state, id, step) ?? "").replace(/\*\*/g, "");
-    return { status: { id, kind: "flow", workflow: state.workflow_name, task: state.user_task.slice(0, 2000), step: state.current_step,
+    return { status: { id, workflow: state.workflow_name, task: state.user_task.slice(0, 2000), step: state.current_step,
       stage, hint, failures: state.fail_count, maxFailures: step?.max_fail_count ?? 0, updatedAt: state.updated_at, report: null,
       steps: (wf?.steps ?? []).map((s) => ({ id: s.id, description: s.desc ?? "", current: s.id === state.current_step, failures: failCountOf(state, s.id) })),
       votes, recent: state.history.slice(-5).map((h) => ({ step: h.step ?? "", event: h.event, detail: h.detail ?? "" })),
@@ -5209,7 +5363,7 @@ export function createEngine(projectDir: string, ports: EnginePorts, runtime: Ru
     try { report = parseReportHeader(ref.reportRef, ref.runId, fs.readFileSync(path.join(reportsDir, `${ref.runId}.md`), "utf-8")); }
     catch { return null; }
     if (!report.parsed || report.id !== ref.runId || report.statusLabel !== (ref.ended === "done" ? "完成" : "取消")) return null;
-    return { id: ref.runId, kind: "flow", workflow: report.workflow ?? "Ralph Flow", task: report.task ?? "", step: "",
+    return { id: ref.runId, workflow: report.workflow ?? "Ralph Flow", task: report.task ?? "", step: "",
       stage: ref.ended, hint: "运行已结束，报告与产出已归档。", failures: 0, maxFailures: 0,
       updatedAt: report.endedAt ?? "", report: report.relPath, steps: [], votes: [], recent: [] };
   }
@@ -5219,7 +5373,7 @@ export function createEngine(projectDir: string, ports: EnginePorts, runtime: Ru
     ensureLayout, listWorkflows, loadWorkflow,
     readState, listInstances, listHistory, instanceDir,
     artifactsDirOf, artifactsDisplayDirOf, reportPathOf, destroyInstance,
-    start, onSubmit, noteAssistantText, remindToSubmit, pauseForUserStop, continueInstance, resetCurrent, rewindTo, cancelInstance, statusOf, listAll, restore, diagnose,
+    start, onSubmit, noteAssistantText, remindToSubmit, pauseForUserStop, continueInstance, resetCurrent, rewindTo, cancelInstance, statusOf, listAll, restore, diagnose, viewerCatalog,
     activeInstanceOfSession, uiStatus, uiReport,
   };
 }
@@ -5258,4 +5412,4 @@ function normalizeVerdict(v: Verdict | undefined | null, stepId: string, checkIn
   };
 }
 
-export const BUILTIN_WORKFLOWS = ["loop", "spec", "create-graph"];
+export const BUILTIN_WORKFLOWS = ["loop", "spec"];

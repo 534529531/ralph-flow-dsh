@@ -15,7 +15,6 @@ import path from "node:path";
 import * as plugin from "../lib/index.js";
 import { dshUserRoot, projectRootOf } from "../lib/paths.js";
 import { globalWorkflowsDirOf } from "../lib/engine.js";
-import { graphGlobalDir } from "../lib/graph/assets.js";
 import { mkEnv, toolOf, execTool, mkTmp, cleanupTmp, instanceDirs, rfDir, statePathOf } from "./helpers/plugin-harness.mjs";
 
 // HOME 隔离：用户根解析必须可观测，且绝不读写真实 ~/.dsh。
@@ -62,8 +61,7 @@ console.log("U 用户根：$DSH_HOME（含 ~ 与空值）> ~/.dsh");
   const absolute = path.join(mkTmp("dsh-home"), "custom");
   process.env.DSH_HOME = absolute;
   check("绝对路径 $DSH_HOME 生效", dshUserRoot() === absolute, dshUserRoot());
-  check("Flow 用户级目录跟着用户根", globalWorkflowsDirOf() === path.join(absolute, "ralph-flow", "workflows"), globalWorkflowsDirOf());
-  check("Graph 用户级目录跟着用户根", graphGlobalDir() === path.join(absolute, "ralph-flow", "graphs"), graphGlobalDir());
+  check("工作流用户级目录跟着用户根", globalWorkflowsDirOf() === path.join(absolute, "ralph-flow", "workflows"), globalWorkflowsDirOf());
 
   process.env.DSH_HOME = "~/tilde-dsh";
   check("~ 展开到 HOME", dshUserRoot() === path.join(home, "tilde-dsh"), dshUserRoot());
@@ -75,7 +73,7 @@ console.log("U 用户根：$DSH_HOME（含 ~ 与空值）> ~/.dsh");
   cleanupTmp(path.dirname(absolute));
 }
 
-console.log("R1 Flow：会话在子目录，资产/实例落在项目根");
+console.log("R1 会话在子目录：资产/实例落在项目根");
 {
   process.env.HOME = mkTmp("home-flow");
   fs.mkdirSync(path.join(process.env.HOME, ".dsh"), { recursive: true });
@@ -105,7 +103,7 @@ console.log("R1 Flow：会话在子目录，资产/实例落在项目根");
   const list = toolOf(registered, "ralphflow_list");
 
   const listed = await execTool(list, {}, sid);
-  check("子目录会话也看得到项目根的自定义工作流", listed.includes("`root-flow`"), listed.slice(0, 200));
+  check("子目录会话也看得到项目根的自定义工作流", listed.includes("**root-flow**"), listed.slice(0, 200));
 
   const out = await execTool(start, { workflow: "root-flow", task: "项目根用例" }, sid);
   check("启动按项目根解析到资产", !out.includes("未找到工作流") && !out.includes("无法启动"), out.slice(0, 240));
@@ -116,36 +114,6 @@ console.log("R1 Flow：会话在子目录，资产/实例落在项目根");
   const st = JSON.parse(fs.readFileSync(statePathOf(root, ids[0]), "utf8"));
   check("实例归属会话不变", st.owner_session === sid, st.owner_session);
   check("资产根与实例根一致", ids.length === 1 && fs.existsSync(path.join(rfDir(root), "workflows", "root-flow.yaml")));
-
-  cleanupTmp(root);
-  cleanupTmp(process.env.HOME);
-}
-
-console.log("R2 Graph：资产发现同样按项目根");
-{
-  process.env.HOME = mkTmp("home-graph");
-  fs.mkdirSync(path.join(process.env.HOME, ".dsh"), { recursive: true });
-  const root = mkTmp("graph-root");
-  fs.mkdirSync(path.join(root, ".git"));
-  const deep = path.join(root, "src", "nested");
-  fs.mkdirSync(deep, { recursive: true });
-  const gDir = path.join(root, ".dsh", "ralph-flow", "graphs");
-  fs.mkdirSync(gDir, { recursive: true });
-  fs.writeFileSync(path.join(gDir, "root-graph.yaml"), [
-    "kind: graph",
-    "description: 项目根 Graph 探针",
-    "steps:",
-    "  - id: only",
-    "    desc: 步骤 only",
-    "    do: 做事。",
-    "    output: out.md",
-  ].join("\n"));
-
-  const { ctx, registered, sid } = mkEnv(deep, "sess-root-graph");
-  plugin.apply(ctx);
-  const listed = await execTool(toolOf(registered, "ralphflow_list"), {}, sid);
-  check("子目录会话看得到项目根的 Graph 资产", /\| `root-graph` \| Graph \|/.test(listed), listed.slice(0, 300));
-  check("Graph 资产没有被当成 Flow", !/\| `root-graph` \| Flow \|/.test(listed), listed.slice(0, 300));
 
   cleanupTmp(root);
   cleanupTmp(process.env.HOME);
@@ -171,7 +139,7 @@ console.log("R3 用户级资产：$DSH_HOME 下的工作流对所有项目可见
   const { ctx, registered, sid } = mkEnv(ws, "sess-user-asset");
   plugin.apply(ctx);
   const listed = await execTool(toolOf(registered, "ralphflow_list"), {}, sid);
-  check("没有 .git 的项目也能看到用户级工作流", listed.includes("`user-flow`"), listed.slice(0, 250));
+  check("没有 .git 的项目也能看到用户级工作流", listed.includes("**user-flow**"), listed.slice(0, 250));
   check("全局目录就是 $DSH_HOME/ralph-flow/workflows", fs.existsSync(path.join(globalWf, "user-flow.yaml")));
 
   cleanupTmp(ws);

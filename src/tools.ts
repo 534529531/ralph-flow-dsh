@@ -28,8 +28,7 @@
 import type { Context } from "@deepseek-ai/cordis";
 import type { Agent } from "@deepseek-ai/dsh-agent";
 import { defineTool } from "@deepseek-ai/dsh-tools";
-import type { Facade } from "./facade.js";
-import { graphAgentWorkspace } from "./graph/agent-registry.js";
+import type { Engine } from "./engine.js";
 
 export interface ToolContext {
   ctx: Context;
@@ -38,7 +37,7 @@ export interface ToolContext {
    * 第二个参数是发起会话 id（可选）：引擎创建时会把该项目根的工作流补登记成快捷技能，
    * 名字不合语法的工作流要**当场说清原因**给这个会话听（见 src/skills.ts）。
    */
-  engineFor: (workspace?: string, sessionId?: string) => Facade;
+  engineFor: (workspace?: string, sessionId?: string) => Engine;
   /**
    * **指令**投递（唤醒）。命令语义 = 触发词：`/ralphflow-*` 的每一条投递都是「要模型接着干活」
    * （调工具、用自然语言转达或追问），因此本文件**只有指令**，没有播报 —— 播报全部由引擎
@@ -59,7 +58,7 @@ export type ToolHandler = (args: any, agent: Agent | undefined) => Promise<strin
  * `/ralphflow-start` 与 `/ralphflow-<工作流>` **不在**这里：它们是技能（人敲同一串字，但落成
  * 普通 `user/message` + 宿主注入技能正文），不是命令。把它们写进「可用命令」会指错面。
  */
-const AVAILABLE_COMMANDS = "`/ralphflow-list`、`/ralphflow-status`、`/ralphflow-continue`、`/ralphflow-reset`、`/ralphflow-rewind`、`/ralphflow-cancel`、`/ralphflow-doctor`、`/ralphflow-cleanup`";
+const AVAILABLE_COMMANDS = "`/ralphflow-list`、`/ralphflow-status`、`/ralphflow-continue`、`/ralphflow-reset`、`/ralphflow-rewind`、`/ralphflow-cancel`、`/ralphflow-doctor`";
 
 function sessionIdOf(agent: Agent | undefined): string | null {
   return (agent as { session?: { id?: string } } | undefined)?.session?.id ?? null;
@@ -83,13 +82,9 @@ export function registerTools(deps: ToolContext): Map<string, ToolHandler> {
    * cwd，而实例资产落在会话目录——真实 GUI 里两者必然不同（`dsh web` 从任意目录启动，
    * 会话的项目根是另一个仓库），于是自定义工作流加载不到、历史列表永远空、doctor 看不见残留。
    */
-  const engineOf = (agent: Agent | undefined): Facade => {
+  const engineOf = (agent: Agent | undefined): Engine => {
     const sid = sessionIdOf(agent);
-    const agentId = (agent as { id?: string } | undefined)?.id;
-    // Graph 节点 agent 的 cwd 是 worktree；必须用登记表回到发起实例的项目根，
-    // 否则工具调用会按子会话 cwd 新建第二个引擎（绑定/状态/报告全部分叉）。
-    const ownerWorkspace = graphAgentWorkspace(agentId);
-    const workspace = ownerWorkspace ?? (sid ? deps.workspaceOfSession?.(sid) : undefined);
+    const workspace = sid ? deps.workspaceOfSession?.(sid) : undefined;
     return deps.engineFor(workspace, sid ?? undefined);
   };
 
@@ -138,23 +133,23 @@ export function registerTools(deps: ToolContext): Map<string, ToolHandler> {
     const unfinished = Array.isArray(args?.unfinished)
       ? (args.unfinished as unknown[]).map((item) => String(item ?? "").trim()).filter((item) => item.length > 0)
       : [];
-    const result = await engineOf(agent).onSubmit(agent, summary, unfinished);
+    const result = await engineOf(agent).onSubmit(sessionId, summary, unfinished);
     return { text: result.text, conclude: result.ok };
   };
 
   const toolDefs: Array<{ name: string; description: string; params: Record<string, any>; handler: ToolHandler; concludeTurn?: boolean }> = [
     {
       name: "ralphflow_start",
-      description: "启动 Flow 或 Graph 工作流；返回当前步骤的 DO。Graph 需要 Git 隔离，缺少时按工具返回的步骤处理。",
+      description: "启动工作流；返回当前步骤的 DO。",
       params: {
-        workflow: { type: "string", required: true, description: "工作流名（Flow：loop / spec / create-graph；Graph：codewiki；或自定义 YAML 名）。" },
-        task: { type: "string", description: "任务描述（Flow 必填；Graph 可选，作为任务上下文）。" },
+        workflow: { type: "string", required: true, description: "工作流名（内置 loop / spec；或自定义 YAML 名）。" },
+        task: { type: "string", required: true, description: "任务描述。" },
       },
       handler: startHandler,
     },
     {
       name: SUBMIT_TOOL_NAME,
-      description: "【交卷】Flow 主会话交卷，或 Graph 节点 agent 提交本 attempt 的产物。`unfinished` 列出本轮结束时还没完成的事项；本轮清单做完就留空。`ralphflow_submit` 没有次数上限；被拒绝时不结束本轮。交卷结束本轮。",
+      description: "【交卷】主会话交卷：只处理当前属主会话的步骤交卷。`unfinished` 列出本轮结束时还没完成的事项；本轮清单做完就留空。`ralphflow_submit` 没有次数上限；被拒绝时不结束本轮。交卷结束本轮。",
       params: {
         summary: { type: "string", description: "可选：简述本步做了什么。**验证者看不到它**（T1：验证请求不含执行者自述），它仅供审查门重交去重，不是验证证据，也不作持久交接；跨步信息应写入过程文档。" },
         unfinished: {
@@ -200,7 +195,7 @@ export function registerTools(deps: ToolContext): Map<string, ToolHandler> {
       name: "ralphflow_doctor",
       description: "诊断工作流定义与实例状态：坏文件说人话、列出阻塞项。可只诊断一个工作流名或工作区资产路径。",
       params: {
-        workflow: { type: "string", description: "可选：只诊断这个工作流名或工作区资产路径（Flow / Graph）；省略则诊断全部资产与实例。" },
+        workflow: { type: "string", description: "可选：只诊断这个工作流名或工作区资产路径；省略则诊断全部资产与实例。" },
       },
       handler: doctorHandler,
     },
@@ -218,7 +213,7 @@ export function registerTools(deps: ToolContext): Map<string, ToolHandler> {
         const text = typeof out === "string" ? out : out.text;
         const conclude = typeof out === "string" ? def.concludeTurn === true : out.conclude ?? def.concludeTurn === true;
         // 交卷工具用宿主原生的 concludeTurn 结束本回合（交卷被拒绝时**不**结束回合：
-        // 节点要留在原地补产物，而不是被机器判成 missing_submission）。
+        // 模型留在原地补齐产物，而不是被机器判成 missing_submission）。
         if (conclude && typeof exec?.concludeTurn === "function") {
           try { exec.concludeTurn(); } catch {}
         }
@@ -314,7 +309,7 @@ export function registerCommands(deps: ToolContext & { handlers: Map<string, Too
     },
     {
       name: "ralphflow-cancel",
-      description: "取消活跃实例：Flow 归档报告并销毁实例目录；Graph 归档报告并保留状态/产物/worktree 供复核。示例：/ralphflow-cancel",
+      description: "取消活跃实例：归档报告并销毁实例目录，产出目录保留。示例：/ralphflow-cancel",
       input: { hint: "[实例ID] [原因]" },
       shim: (inv) => {
         const parts = inv.rawInput.trim().split(/\s+/).filter(Boolean);
@@ -322,7 +317,7 @@ export function registerCommands(deps: ToolContext & { handlers: Map<string, Too
         const reason = parts.length > 1 ? `，reason = \`${parts.slice(1).join(" ")}\`` : "";
         return {
           kind: "directive",
-          text: `用户执行了 /ralphflow-cancel，要取消工作流实例${instance}。请调用 \`ralphflow_cancel\` 工具${reason}——它会中止任何在飞的独立验证会话、把最终报告归档到精确路径并销毁实例目录；产出目录保留。若报告归档失败，它会保留实例目录不销毁并告警，请如实转达。然后向用户简短确认已取消（或转达错误），并把工具返回的报告路径给用户。`,
+          text: `用户执行了 /ralphflow-cancel，要取消实例${instance}。请调用 \`ralphflow_cancel\` 工具${reason}——它会中止任何在飞的独立验证会话、把最终报告归档到精确路径并销毁实例目录；产出目录保留。若报告归档失败，它会保留实例目录不销毁并告警，请如实转达。然后向用户简短确认已取消（或转达错误），并把工具返回的报告路径给用户。`,
         };
       },
     },
@@ -335,37 +330,15 @@ export function registerCommands(deps: ToolContext & { handlers: Map<string, Too
       }),
     },
     {
-      name: "ralphflow-cleanup",
-      description: "清理 Graph 实例自己产生且干净的节点 worktree；不动 state、artifacts、reports。示例：/ralphflow-cleanup [实例ID]（Graph only）",
-      input: { hint: "[实例ID]" },
-      run: async (inv) => {
-        const sid = messageSessionId(inv.agent);
-        if (!sid) return { kind: "error", text: "当前会话已离线，无法清理。" };
-        const parts = inv.rawInput.trim().split(/\s+/).filter(Boolean);
-        const facade = deps.engineFor(deps.workspaceOfSession?.(sid));
-        if (facade.activeKindsOfSession(sid).flow && !facade.activeKindsOfSession(sid).graph) {
-          deps.deliverDirective(sid, "[ralphflow] 当前是 Flow 实例：Flow 没有 worktree，cleanup 不适用。**不要调用任何工具**。");
-          return { kind: "success" };
-        }
-        const result = await facade.cleanupInstance(parts[0]);
-        deps.deliverDirective(sid, `[ralphflow] /ralphflow-cleanup：${result.text}\n\n请用自然语言如实转达。`);
-        return { kind: "success" };
-      },
-    },
-    {
       name: "ralphflow-reset",
       description: "重做当前步：只换干净上下文（失败计数保留，不赦免失败）；暂停中请用 /ralphflow-continue。示例：/ralphflow-reset",
       run: async (inv) => {
         const sid = messageSessionId(inv.agent);
         if (!sid) return { kind: "error", text: "当前会话已离线，无法重置上下文。请刷新后重试。" };
-        const facade = deps.engineFor(deps.workspaceOfSession?.(sid));
-        if (facade.activeKindsOfSession(sid).graph) {
-          deps.deliverDirective(sid, "[ralphflow] 用户执行了 /ralphflow-reset，但当前是 **Graph 实例**：Graph 没有步骤上下文可重置。用 `/ralphflow-status` 看节点，必要时 `/ralphflow-continue` 恢复暂停/中断，或 `/ralphflow-cancel` 结束。**不要调用任何工具**。");
-          return { kind: "success" };
-        }
+        const engine = deps.engineFor(deps.workspaceOfSession?.(sid));
         // 机械动作在**命令处理器**里完成（不经过模型调工具）：重置是程序的职责，
         // 「不赦免失败」也只有在程序手里才守得住。失败绝不抛，如实回。
-        const res = facade.resetCurrent(sid);
+        const res = engine.resetCurrent(sid);
         if (res.ok) {
           // 成功：引擎已在**空闲窗口**排入整段替换，并会把当前步 DO 重投 + 发一条可见告知。
           // 不给程序化卡片（命令语义 = 触发词，回复由模型/引擎消息承担）。
@@ -386,11 +359,7 @@ export function registerCommands(deps: ToolContext & { handlers: Map<string, Too
       run: async (inv) => {
         const sid = messageSessionId(inv.agent);
         if (!sid) return { kind: "error", text: "当前会话已离线，无法回退。请刷新后重试。" };
-        const facade = deps.engineFor(deps.workspaceOfSession?.(sid));
-        if (facade.activeKindsOfSession(sid).graph) {
-          deps.deliverDirective(sid, "[ralphflow] 用户执行了 /ralphflow-rewind，但当前是 **Graph 实例**：Graph 是无环 DAG，不支持回退到前序步骤；节点局部返工由 CHECK 与人工门驱动。需要换方向时取消实例并新建。用 `/ralphflow-status` 向用户说明。**不要调用任何工具**。");
-          return { kind: "success" };
-        }
+        const engine = deps.engineFor(deps.workspaceOfSession?.(sid));
         // 参数解析：`<步骤> <原因>` 两个都必填；原因是自由文本（可含空格），所以第一段是步骤、
         // 其余整段是原因。
         const parts = inv.rawInput.trim().split(/\s+/).filter(Boolean);
@@ -408,7 +377,7 @@ export function registerCommands(deps: ToolContext & { handlers: Map<string, Too
         const reasonText = parts.slice(1).join(" ");
         // 机械动作在**命令处理器**里完成（不经过模型调工具）：状态机倒退 + 清暂停/失败计数
         // + 强制整段替换上下文 + 重投目标步 DO，必须与机械程序的决定原子发生，不能要求模型记得去调。
-        const res = facade.rewindTo(sid, stepId, reasonText);
+        const res = engine.rewindTo(sid, stepId, reasonText);
         if (res.ok) {
           // 成功：引擎已在**空闲窗口**排入整段替换，并会把目标步 DO（带着原因）+ 可见告知投出。
           // 不给程序化卡片（命令语义 = 触发词，回复由模型/引擎消息承担）。

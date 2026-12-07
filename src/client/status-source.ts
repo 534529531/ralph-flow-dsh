@@ -1,7 +1,7 @@
 import type { Context } from "@deepseek-ai/cordis";
 import type {} from "@deepseek-ai/dsh-api-gateway/client";
 import { RemoteSnapshotStream } from "@deepseek-ai/dsh-api-gateway/client";
-import { parseStatusFrame, type PauseResult, type StatusFrame, type ViewerAsset, type WorkflowStatus } from "../status-contract.js";
+import { parseStatusFrame, type StatusFrame, type ViewerAsset, type WorkflowStatus } from "../status-contract.js";
 
 export interface ClientStatus {
   status: WorkflowStatus | null;
@@ -52,7 +52,6 @@ export function createStatusSource(ctx: Context, sessionId: string) {
   };
   return {
     getSnapshot: () => snapshot,
-    pause: (): Promise<PauseResult> => ctx.remote.ralphflowStatus.pause(sessionId),
     subscribe(listener: () => void) {
       listeners.add(listener);
       if (listeners.size === 1) start();

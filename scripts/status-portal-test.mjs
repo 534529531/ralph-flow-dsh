@@ -6,7 +6,7 @@
  * 1. 宿主提供 `useDocumentPortal` 时，浮层交给 Portal 组件，顶栏内联挂载点不再承接浮层；
  * 2. 经 Portal 的浮层带 Portal 层标记，并沿用插件 `ralphflow-` 样式作用域；
  * 3. 浮层 `position: fixed`、`z-index: 1100`，表面/边框/圆角/阴影/字号取自宿主主题 token 且不透明；
- * 4. Flow、独立验证、Graph、终态、暂停/审查门五类内容在浮层里完整可读；
+ * 4. 执行、独立验证、终态、暂停/审查门四类内容在浮层里完整可读；
  * 5. 浮层只读：没有任何按钮或点击动作；
  * 6. 没有 Portal 钩子的当前宿主依赖图安全内联降级。
  *
@@ -43,7 +43,7 @@ const text = (node) => {
 };
 
 const flowStatus = (overrides = {}) => ({
-  id: "run-flow", kind: "flow", workflow: "loop", task: "实现文档级 Portal", step: "implement",
+  id: "run-flow", workflow: "loop", task: "实现文档级 Portal", step: "implement",
   stage: "executing", hint: "", failures: 2, maxFailures: 3, updatedAt: "2026-12-04T00:00:00Z", report: null,
   steps: [
     { id: "implement", description: "实现浮层", current: true, failures: 2 },
@@ -58,22 +58,6 @@ const voteStatus = (overrides = {}) => flowStatus({
     { index: 2, status: "running", reason: "", check: "测试全绿" },
   ],
   ...overrides,
-});
-const graphStatus = () => ({
-  id: "run-graph", kind: "graph", workflow: "codewiki", task: "梳理模块", step: "",
-  stage: "executing", hint: "", failures: 0, maxFailures: 0, updatedAt: "2026-12-04T00:00:00Z", report: null,
-  steps: [], votes: [], recent: [],
-  graph: {
-    phase: "执行节点", status: "running", counts: { total: 4, completed: 2, running: 1, waiting: 1, pending: 0, blocked: 0 },
-    current: { nodeId: "write", name: "write", status: "running" },
-    nextAction: null,
-    nodes: [
-      { id: "scan", name: "scan", status: "completed", label: "已完成", dependsOn: [], attempts: 1, current: false, execution: "background", artifact: null, check: { mode: "custom", status: "passed", reason: "ok", reworks: 1 }, manual: "", integration: "accepted", integrationCommit: "abc", todoId: null },
-      { id: "write", name: "write", status: "running", label: "执行中", dependsOn: ["scan"], attempts: 1, current: true, execution: "background", artifact: null, check: { mode: "custom", status: "pending", reason: "", reworks: 0 }, manual: "", integration: "pending", integrationCommit: null, todoId: null },
-    ],
-    integration: { branch: "integration", currentCommit: "def", accepted: 3 },
-    delivery: { success: true, outcome: "running", delivered: 2, unaccepted: 1, unverified: 1, unfinished: 1 },
-  },
 });
 const surface = (status, options = {}) => StatusSurface({
   id: "rf-status", status, connection: "live", error: null, ...options,
@@ -134,16 +118,7 @@ console.log("E 独立验证进行中内容");
   check("展示判定理由", popoverText.includes("证据充分"));
 }
 
-console.log("F Graph 运行态内容");
-{
-  const popoverText = text(resolveComponent(surface(graphStatus())));
-  check("展示节点完成度", popoverText.includes("2/4 已完成"), popoverText);
-  check("展示在飞节点数", popoverText.includes("1 在飞"));
-  check("展示集成分支接纳进度", popoverText.includes("集成分支 integration") && popoverText.includes("已接纳 3"));
-  check("展示交付汇总", ["已交付 2", "未接纳 1", "未验证 1", "未完成 1"].every((part) => popoverText.includes(part)), popoverText);
-}
-
-console.log("G 终态与暂停/审查门内容");
+console.log("F 终态与暂停/审查门内容");
 {
   const terminalText = text(resolveComponent(surface(flowStatus({ stage: "done", report: "/reports/run-flow.json", steps: [], failures: 0 }))));
   check("终态展示报告路径", terminalText.includes("报告：") && terminalText.includes("/reports/run-flow.json"), terminalText);

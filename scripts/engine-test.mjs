@@ -8,9 +8,7 @@ import path from "node:path";
 import { createEngine, resolveCheckModel, makeArtifactsDirName, stepHasCheck, listWorkflowsIn, stepStats, voterCountOf, expectedVerdicts, REQUIRED_STEP_FIELDS } from "../lib/engine.js";
 import { buildCheckPrompt, VERIFIER_PERSONA } from "../lib/verify.js";
 import { CREATE_SKILL_RESOURCES } from "../lib/skills.js";
-const AUTHORING_GUIDE = fs.readFileSync(path.join(CREATE_SKILL_RESOURCES, "workflow-authoring.md"), "utf8")
-  + "\n" + fs.readFileSync(path.join(CREATE_SKILL_RESOURCES, "ralphflow-authoring.md"), "utf8")
-  + "\n" + fs.readFileSync(path.join(CREATE_SKILL_RESOURCES, "graph-authoring.md"), "utf8");
+const AUTHORING_GUIDE = fs.readFileSync(path.join(CREATE_SKILL_RESOURCES, "workflow-authoring.md"), "utf8");
 
 import { deliveryPorts } from "./helpers/ports.mjs";
 // HOME 隔离（任务书 §4 工作协议）：测试绝不读写真实 ~/.dsh（索引/全局工作流目录都在这里）。

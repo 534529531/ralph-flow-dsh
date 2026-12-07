@@ -1,20 +1,16 @@
 /**
- * 停止按钮 = 暂停（Flow / Graph 同一套）。
+ * 停止按钮 = 暂停（工作流实例统一一套）。
  *
  * 宿主把发送键旁的方块按下去时会 `agent.cancel({kind:"user"})`，回合以
  * `turn/end { reason: { kind: "aborted", reason: { kind: "user" } } }` 收尾。插件监听这条
- * 事件，把本会话的活跃实例转成 `paused(user_stop)` —— Flow 与 Graph 都不再需要
- * `/ralphflow-pause`。
+ * 事件，把本会话的活跃实例转成 `paused(user_stop)` —— 不再需要 `/ralphflow-pause`。
  *
  * 本文件断言：
  *   T1 Flow DO 阶段点停止 → 暂停 user_stop，播报可见，turn-stopping 不再催交卷；
  *   T2 continue 恢复并重投 DO；
  *   T3 已交卷（验证中）点停止 → 不暂停，验证不被停止键打断；
  *   T4 别人的会话 / parent / disposed / interrupted 的回合结束不触发暂停；
- *   T5 Graph 主节点在飞时点停止 → 暂停 user_stop，main attempt 标 interrupted；
- *   T5b Graph 后台节点在飞时点停止 → 暂停并 dispose 后台 agent，continue 能开新 attempt；
- *   T6 Graph continue 后按 interrupted 路径重试，交卷后完成；
- *   T7 `/ralphflow-pause` 命令已移除（统一用停止按钮；状态面另有独立暂停按钮）。
+ *   T5 `/ralphflow-pause` 命令已移除（统一用停止按钮；状态面另有独立暂停按钮）。
  */
 import fs from "node:fs";
 import os from "node:os";
@@ -27,7 +23,6 @@ import { captureAppends, toolOf, execTool, textOf, sleep, rfDir, instanceDirs, r
 // HOME 隔离：全局工作流目录在 ~/.dsh 下，测试绝不读写真实 HOME。
 process.env.HOME = fs.mkdtempSync(path.join(os.tmpdir(), "ralphflow-home-"));
 fs.mkdirSync(path.join(process.env.HOME, ".dsh"), { recursive: true });
-process.env.RALPHFLOW_GRAPH_ARTIFACT = "1";
 
 let pass = 0, fail = 0;
 const check = (n, c, e = "") => { if (c) { pass++; console.log(`  ✓ ${n}`); } else { fail++; console.error(`  ✗ ${n} ${e}`); } };
@@ -107,13 +102,7 @@ const flowState = (ws) => {
   const id = instanceDirs(ws)[0];
   return id ? { id, state: readStateFile(ws, id) } : undefined;
 };
-const graphState = (ws) => {
-  const id = instanceDirs(ws)[0];
-  const state = id ? readStateFile(ws, id) : undefined;
-  return state?.kind === "graph" ? { id, state } : undefined;
-};
-
-console.log("T1 Flow：DO 阶段点停止 → paused(user_stop)");
+console.log("T1 DO 阶段点停止 → paused(user_stop)");
 {
   const ws = fs.mkdtempSync(path.join(os.tmpdir(), "rf-stop-flow-"));
   const env = mkEnv(ws);
@@ -134,7 +123,7 @@ console.log("T1 Flow：DO 阶段点停止 → paused(user_stop)");
   await env.listeners.get("agent/turn-stopping")({ agent: { id: sid }, signal: { aborted: true } });
   check("已停止的回合不催交卷", env.sent.length === beforeStopCount, `added=${env.sent.length - beforeStopCount}`);
 
-  console.log("T2 Flow：continue 恢复并重投 DO");
+  console.log("T2 continue 恢复并重投 DO");
   env.sent.length = 0;
   await execTool(toolOf(env.registered, "ralphflow_continue"), {}, sid);
   const resumed = flowState(ws);
@@ -145,7 +134,7 @@ console.log("T1 Flow：DO 阶段点停止 → paused(user_stop)");
   fs.rmSync(ws, { recursive: true, force: true });
 }
 
-console.log("T3 Flow：已交卷（验证中）点停止 → 不暂停");
+console.log("T3 已交卷（验证中）点停止 → 不暂停");
 {
   const ws = fs.mkdtempSync(path.join(os.tmpdir(), "rf-stop-verify-"));
   const env = mkEnv(ws);
@@ -183,86 +172,7 @@ console.log("T4 其它会话 / 其它取消原因不触发暂停");
   fs.rmSync(ws, { recursive: true, force: true });
 }
 
-console.log("T5/T6 Graph：主节点在飞时停止 → 暂停；continue 重试后完成");
-{
-  const ws = fs.mkdtempSync(path.join(os.tmpdir(), "rf-stop-graph-"));
-  fs.mkdirSync(path.join(rfDir(ws), "graphs"), { recursive: true });
-  fs.writeFileSync(path.join(rfDir(ws), "graphs", "stop.yaml"), `kind: graph
-steps:
-  - id: a
-    desc: A
-    do: do a
-    output: a.md
-    execution: main
-`);
-  const env = mkEnv(ws);
-  plugin.apply(env.ctx);
-  await execTool(toolOf(env.registered, "ralphflow_start"), { workflow: "stop", task: "停止 Graph 用例" }, sid);
-  await waitFor(() => graphState(ws)?.state.graph.attempts.some((attempt) => attempt.status === "running"), "主节点 attempt 在飞");
-
-  emitTurnEnd(env, sid);
-  await sleep(30);
-  const paused = graphState(ws)?.state;
-  check("Graph 停止回合 → 暂停", paused?.graph.status === "paused", JSON.stringify(paused?.graph.status));
-  check("Graph 暂停原因统一为 user_stop", paused?.graph.pause_reason === "user_stop", JSON.stringify(paused?.graph.pause_reason));
-  check("被停止的主节点 attempt 标 interrupted", paused?.graph.attempts.every((attempt) => attempt.status !== "running"), JSON.stringify(paused?.graph.attempts.map((a) => a.status)));
-  check("用户看到停止播报", env.sent.some((m) => textOf(m).includes("你停止了运行")), JSON.stringify(env.sent.map(textOf).filter(Boolean).slice(-3)));
-
-  console.log("T6 Graph：continue 按 interrupted 路径重试并完成");
-  const sentBefore = env.sent.length;
-  await execTool(toolOf(env.registered, "ralphflow_continue"), {}, sid);
-  await waitFor(() => graphState(ws)?.state.graph.status === "running", "Graph 恢复运行");
-  await waitFor(() => {
-    const attempts = graphState(ws)?.state.graph.attempts ?? [];
-    return attempts.length >= 2 && attempts.at(-1)?.status === "running";
-  }, "重试 attempt 在飞");
-  // DO 投递在 waitForSubmit 注册之后，等到它才交卷，避免撞上「attempt 已 running、等待者还没挂上」的窗口。
-  await waitFor(() => env.sent.slice(sentBefore).some((m) => textOf(m).includes("Graph 节点执行")), "重投主节点 DO");
-  const write = [...env.scopedTools].reverse().find((tool) => tool.name === "ralphflow_artifact_write");
-  check("主节点拿到了产物写入工具", !!write, JSON.stringify(env.scopedTools.map((tool) => tool.name)));
-  if (write) await write.execute({ content: "artifact" }, { agent: env.agent, signal: new AbortController().signal });
-  await execTool(toolOf(env.registered, "ralphflow_submit"), { unfinished: [] }, sid);
-  const done = await waitFor(() => graphState(ws)?.state.graph.status === "completed", "Graph 完成", 5_000).catch(() => undefined);
-  check("重试后交卷完成", done !== undefined, JSON.stringify(graphState(ws)?.state.graph.status));
-  fs.rmSync(ws, { recursive: true, force: true });
-}
-
-console.log("T5b Graph：后台节点在飞时停止 → 暂停并中断 agent");
-{
-  const ws = fs.mkdtempSync(path.join(os.tmpdir(), "rf-stop-graph-bg-"));
-  fs.mkdirSync(path.join(rfDir(ws), "graphs"), { recursive: true });
-  fs.writeFileSync(path.join(rfDir(ws), "graphs", "stop-bg.yaml"), `kind: graph
-steps:
-  - id: a
-    desc: A
-    do: do a
-    output: a.md
-`);
-  const env = mkEnv(ws);
-  plugin.apply(env.ctx);
-  await execTool(toolOf(env.registered, "ralphflow_start"), { workflow: "stop-bg", task: "后台节点暂停用例" }, sid);
-  await waitFor(() => graphState(ws)?.state.graph.attempts.some((attempt) => attempt.status === "running"), "后台 attempt 在飞");
-
-  emitTurnEnd(env, sid);
-  await sleep(50);
-  const paused = graphState(ws)?.state;
-  check("后台节点在飞时停止 → Graph 暂停", paused?.graph.status === "paused", JSON.stringify(paused?.graph.status));
-  check("后台暂停原因统一为 user_stop", paused?.graph.pause_reason === "user_stop", JSON.stringify(paused?.graph.pause_reason));
-  check("后台 attempt 标 interrupted", paused?.graph.attempts.every((attempt) => attempt.status !== "running"), JSON.stringify(paused?.graph.attempts.map((a) => a.status)));
-  check("后台 agent 被 dispose", env.background.disposed >= 1, JSON.stringify(env.background));
-  check("后台暂停也播报", env.sent.some((m) => textOf(m).includes("你停止了运行")), JSON.stringify(env.sent.map(textOf).filter(Boolean).slice(-3)));
-
-  await execTool(toolOf(env.registered, "ralphflow_continue"), {}, sid);
-  await waitFor(() => graphState(ws)?.state.graph.status === "running", "后台 Graph 恢复运行");
-  await waitFor(() => graphState(ws)?.state.graph.attempts.length >= 2, "后台节点开新 attempt");
-  check("后台暂停后可 continue", graphState(ws)?.state.graph.attempts.length >= 2, JSON.stringify(graphState(ws)?.state.graph.attempts.map((a) => a.status)));
-  check("continue 保留用户暂停原因", graphState(ws)?.state.graph.attempts[0]?.failure?.message === "你停止了运行。", JSON.stringify(graphState(ws)?.state.graph.attempts[0]?.failure));
-
-  await execTool(toolOf(env.registered, "ralphflow_cancel"), { reason: "test cleanup" }, sid);
-  fs.rmSync(ws, { recursive: true, force: true });
-}
-
-console.log("T7 命令面：/ralphflow-pause 已移除");
+console.log("T5 命令面：/ralphflow-pause 已移除");
 {
   const ws = fs.mkdtempSync(path.join(os.tmpdir(), "rf-stop-cmd-"));
   const env = mkEnv(ws);

@@ -52,7 +52,7 @@ const START_DESCRIPTION = "Ralph Flow：用户点名 ralphflow，或要求执行
 
 /** 命令面的**完整**清单（create 已迁成 skill）。 */
 const EXPECTED_COMMANDS = [
-  "ralphflow-cancel", "ralphflow-cleanup", "ralphflow-continue", "ralphflow-doctor",
+  "ralphflow-cancel", "ralphflow-continue", "ralphflow-doctor",
   "ralphflow-list", "ralphflow-reset", "ralphflow-rewind", "ralphflow-status",
 ];
 
@@ -151,14 +151,13 @@ console.log("T1 真 SkillRegistry：注册了什么、哪一面看得见（判�
   check("ralphflow-start 两面都有（invocation 省略 ⇒ modelInvocable + userInvocable）",
     !!start && isModelInvocable(start) && isUserInvocable(start), JSON.stringify(start?.invocation));
 
-  const userOnly = ["ralphflow-loop", "ralphflow-spec", "ralphflow-create-graph", "ralphflow-my-flow"];
-  check("ralphflow-<工作流> 四条都在（loop / spec / create-graph / my-flow），且都只给人看",
+  const userOnly = ["ralphflow-loop", "ralphflow-spec", "ralphflow-my-flow"];
+  check("ralphflow-<工作流> 只剩现存工作流三条（loop / spec / my-flow），且都只给人看",
     userOnly.every((n) => {
       const s = ralphflowSkills.find((x) => x.name === n);
       return s !== undefined && isUserInvocable(s) && !isModelInvocable(s);
     }),
     ralphflowSkills.map((s) => `${s.name}:${JSON.stringify(s.invocation)}`).join(" | "));
-
   check("每个 ralphflow 技能名都满足 dsh 的技能名语法 [a-z0-9]+(-[a-z0-9]+)*",
     ralphflowSkills.every((s) => isSkillName(s.name)), ralphflowSkills.map((s) => s.name).join(","));
 
@@ -167,15 +166,18 @@ console.log("T1 真 SkillRegistry：注册了什么、哪一面看得见（判�
     JSON.stringify(ralphflowSkills.find((s) => s.name === "ralphflow-loop")?.description));
 
   const createDef = await fixed.ctx.skills.get("ralphflow-create", { cwd: fixed.ws });
-  check("ralphflow-create 的正文分开 Flow 与 Graph 分支",
-    !!createDef && createDef.content.includes("## Flow") && createDef.content.includes("## Graph / DAG"),
-    createDef?.content.slice(0, 200));
-  const flowSection = (createDef?.content ?? "").split("## Graph / DAG")[0];
-  check("ralphflow-create 的 Graph 分支启动 create-graph，Flow 分支只读 writing-for-agents",
-    !!createDef && createDef.content.includes("create-graph")
-      && flowSection.includes("matt/writing-for-agents.md")
-      && !flowSection.includes("matt/grilling") && !flowSection.includes("matt/to-spec") && !flowSection.includes("matt/to-tickets"),
+  check("ralphflow-create 的正文只有一条创建路径",
+    !!createDef && createDef.content.includes("只有一条创建路径") && createDef.content.includes("工作流资产"),
+    createDef?.content.slice(0, 300));
+  check("ralphflow-create 写明只在用户明确要求时启动实例",
+    !!createDef && createDef.content.includes("只在用户明确要求时启动"), createDef?.content.slice(0, 500));
+  check("ralphflow-create 覆盖目标与验收条件 → 写作指南 → 写出资产 → doctor → 交路径",
+    !!createDef && ["目标", "验收条件", "workflow-authoring.md", "matt/writing-for-agents.md", "ralphflow_doctor", "工作流资产"]
+      .every((needle) => createDef.content.includes(needle)),
     createDef?.content.slice(0, 500));
+  check("ralphflow-create 的描述统一用「工作流资产」术语并覆盖创建与修改",
+    !!createDef && /工作流资产/.test(createDef.description) && /创建/.test(createDef.description) && /修改/.test(createDef.description),
+    createDef?.description);
   check("ralphflow-create 带随包参考目录",
     createDef?.resourceBase?.kind === "directory" && /skills[\\/]ralphflow-create$/.test(createDef.resourceBase.path),
     JSON.stringify(createDef?.resourceBase));
@@ -238,7 +240,7 @@ console.log("T1 真 SkillRegistry：注册了什么、哪一面看得见（判�
 console.log("\nT2 真命令面：启动类**不再**是命令（判据 2；这正是标题口径成立的前提）");
 {
   const names = fixed.ctx.commands.list(fixed.agent).map((d) => d.name);
-  check("命令面恰好是这 8 条 —— 启动类不在其中，也没有任何动态工作流快捷命令",
+  check("命令面恰好是这 7 条 —— 启动类不在其中，也没有任何动态工作流快捷命令",
     JSON.stringify(names) === JSON.stringify(EXPECTED_COMMANDS), JSON.stringify(names));
 
   check("`/ralphflow-start loop …` 解析不出命令（execute ⇒ undefined ⇒ 客户端按普通消息提交）",
@@ -318,7 +320,7 @@ console.log("\nT5【负对照】把启动入口还原成命令 → 同一个 T2 
       resolved !== undefined, JSON.stringify(resolved?.result?.kind));
     check("还原后：**同一个判据 notACommand** 为假 —— 新用例在修复前必然失败",
       (await notACommand(env, "/ralphflow-start loop 标题口径验证")) === false);
-    check("还原后：命令面里多出了 ralphflow-start（8 条 → 9 条）",
+    check("还原后：命令面里多出了 ralphflow-start（7 条 → 8 条）",
       env.ctx.commands.list(env.agent).map((d) => d.name).includes("ralphflow-start"),
       env.ctx.commands.list(env.agent).map((d) => d.name).join(","));
     env.cleanup();

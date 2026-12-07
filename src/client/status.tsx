@@ -3,7 +3,7 @@ import { StateDot, useDismissOnOutsidePointer } from "@deepseek-ai/dsh-client-ui
 import type { Context } from "@deepseek-ai/cordis";
 import { registerViewerTab } from "./viewer.js";
 import type {} from "@deepseek-ai/dsh-client-ui-conversation/client";
-import { statusRemote, type PauseResult, type WorkflowStage } from "../status-contract.js";
+import { statusRemote, type WorkflowStage } from "../status-contract.js";
 import { createStatusSource, type ClientStatus } from "./status-source.js";
 import {
   placeStatusPopover, StatusControlView, statusCss, statusPortalOf, useStatusOutsideDismiss, watchStatusGeometry,
@@ -88,37 +88,15 @@ function WorkflowStatusControl({ useWorkflowStatus, useDocumentPortal }: Props) 
     onToggle={() => setOpened((v) => !v)} onClose={close} />;
 }
 
-/** Input-area prompt: present while the user must act, or while a Graph node is in flight. */
-function WorkflowStatusAction({ useWorkflowStatus, pause }: Props & { pause: () => Promise<PauseResult> }) {
+/** Input-area prompt: present exactly while the user must act (review gate or paused). */
+function WorkflowStatusAction({ useWorkflowStatus }: Props) {
   const { status } = useWorkflowStatus(whole);
-  const [pending, setPending] = useState(false);
-  const [error, setError] = useState<string | null>(null);
   if (!status) return null;
-  const graph = status.kind === "graph" ? status.graph : undefined;
-  const running = graph?.status === "running" ? graph.nodes.filter((node) => node.status === "running") : [];
-  const backgroundRunning = running.filter((node) => node.execution === "background").length;
-  const mainRunning = running.some((node) => node.execution === "main");
-  // Graph 的常态是后台节点；主会话没有在飞回合，宿主的停止键是灰的。这里给一个
-  // 不依赖主回合的暂停入口，走 status remote 直接落 paused(user_stop)。主节点在飞时
-  // 宿主停止键本身可用，不重复给按钮。
-  if (backgroundRunning > 0 && !mainRunning && !actionStages.has(status.stage)) {
-    return <div className="ralphflow-status-action-dock"><div className="ralphflow-status-action" data-ralphflow-status-pause={status.id}>
-      <StatusDot stage={status.stage} />
-      <span className="ralphflow-status-action-text">Graph 执行中 · {backgroundRunning} 个节点在飞{error ? ` · ${error}` : ""}</span>
-      <button type="button" className="ralphflow-status-pause" disabled={pending} onClick={() => {
-        setPending(true); setError(null);
-        void pause().then((result) => { if (!result.ok) setError(result.text); },
-          (cause) => { setError(cause instanceof Error ? cause.message : String(cause)); }).finally(() => setPending(false));
-      }}>{pending ? "暂停中…" : "暂停"}</button>
-    </div></div>;
-  }
   if (!actionStages.has(status.stage)) return null;
   const reason = status.stage === "gate" ? "等待你放行" : status.maxFailures > 0 && status.failures >= status.maxFailures ? "返工已到上限" : "已暂停";
   return <div className="ralphflow-status-action-dock"><div className="ralphflow-status-action" data-ralphflow-status-action={status.id} data-stage={status.stage} role="status">
     <StatusDot stage={status.stage} />
-    <span className="ralphflow-status-action-text">{reason} · {status.kind === "graph" && status.stage === "gate"
-      ? "直接回复你的决定（“批准此版本”或要改什么）"
-      : <>输入 <code>/ralphflow-continue</code> 继续</>}</span>
+    <span className="ralphflow-status-action-text">{reason} · 输入 <code>/ralphflow-continue</code> 继续</span>
   </div></div>;
 }
 
@@ -137,7 +115,6 @@ function registerUi(ctx: Context): void {
   };
   const sourceOf = (sessionId: string) => ({
     hooks: { workflowStatus: sourceFor(sessionId) },
-    pause: () => sourceFor(sessionId).pause(),
   });
   ctx.effect(() => () => { for (const source of sources.values()) source.dispose(); sources.clear(); });
   ctx.slots.inject("conversation.input.dock", () => ctx.slots.register({

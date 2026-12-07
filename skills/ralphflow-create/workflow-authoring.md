@@ -1,9 +1,8 @@
 # 工作流 YAML 参考
 
-创建指南指向的按需参考。字段行为以加载器及 doctor 的结果为准；这里只描述本插件支持的 Flow 方言。
+创建指南指向的按需参考。字段行为以加载器及 doctor 的结果为准；这里只描述本插件支持的工作流 YAML 方言。
 
 - 写步骤的 DO/CHECK 之前，先读随包唯一权威副本 [`matt/writing-for-agents.md`](matt/writing-for-agents.md)（同目录）；它讲的是“给 agent 读的执行指令怎么写”，不是另一份 YAML 字段表。
-- Graph 资产（`kind: graph`、`nodes`、`dependsOn`、逐节点产物）的字段与例子见 [`graph-authoring.md`](graph-authoring.md)；本文件不重复 Graph schema。
 
 ## 资产目录
 

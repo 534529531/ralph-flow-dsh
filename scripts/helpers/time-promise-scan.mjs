@@ -87,10 +87,10 @@ function scanTsSource(relPath, src) {
 }
 
 /**
- * 扫一个仓库的「运行时面」：`src/*.ts`（只扫字符串字面量）、`workflows/` 与 `graphs/` 下的
- * 全部 YAML 与 Markdown（目录形态入口 `workflows/<name>/workflow.yaml`、`graphs/<name>/graph.yaml`、
- * 兼容的单文件 `<name>.yaml`，以及入口用相对路径指向的 `steps/<id>.md` / `nodes/<id>.md`；
- * YAML 剥 `#` 注释，Markdown 整篇都是给人/模型看的，不剥）、`README.md`（整篇都是给人看的，不剥）。
+ * 扫一个仓库的「运行时面」：`src/*.ts`（只扫字符串字面量）、`workflows/` 下的全部 YAML 与
+ * Markdown（目录形态入口 `workflows/<name>/workflow.yaml`、兼容的单文件 `<name>.yaml`，以及
+ * 入口用相对路径指向的 `steps/<id>.md`；YAML 剥 `#` 注释，Markdown 整篇都是给人/模型看的，不剥）、
+ * `README.md`（整篇都是给人看的，不剥）。
  *
  * 资产目录化之后，内置 Flow 的入口从 `workflows/loop.yaml` 变成 `workflows/loop/workflow.yaml`。
  * 扫描器必须跟着**布局规则**走（递归找资产根下的 YAML 与 Markdown），而不是记住某个固定层级：
@@ -108,7 +108,7 @@ export function scanRuntimeSurfaces(repo) {
       files.push(scanTsSource(path.relative(repo, p), fs.readFileSync(p, "utf-8")));
     }
   }
-  for (const dirname of ["workflows", "graphs"]) {
+  for (const dirname of ["workflows"]) {
     const dir = path.join(repo, dirname);
     if (!fs.existsSync(dir)) continue;
     for (const p of filesUnder(dir, /\.ya?ml$/i)) {

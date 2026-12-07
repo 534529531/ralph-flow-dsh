@@ -1,22 +1,20 @@
 # 自定义工作流
 
-把资产放到下面这些位置之一即可定义自己的工作流，或运行 `/ralphflow-create` 交互式设计并校验（先问 Flow / Graph）。资产是**一个目录**：`workflows/<名字>/workflow.yaml`（Flow）或 `graphs/<名字>/graph.yaml`（Graph），目录里的其它文件就是 DO/CHECK 可以按相对路径引用的资源；单文件形态 `<名字>.yaml`（或 `.yml`）仍然识别，作为兼容形态。
+把资产放到下面这些位置之一即可定义自己的工作流，或运行 `/ralphflow-create` 交互式设计并校验。资产是**一个目录**：`workflows/<名字>/workflow.yaml`，目录里的其它文件就是 DO/CHECK 可以按相对路径引用的资源；单文件形态 `<名字>.yaml`（或 `.yml`）仍然识别，作为兼容形态。
 
 | 位置 | 作用范围 | 优先级 |
 |------|----------|--------|
-| `<项目根>/.dsh/ralph-flow/workflows/` | **Flow，仅本项目** | 最高 |
-| `<项目根>/.dsh/ralph-flow/graphs/` | **Graph，仅本项目** | 最高 |
-| `$DSH_HOME/ralph-flow/workflows/`（缺省 `~/.dsh`） | **Flow，用户级** | 中 |
-| `$DSH_HOME/ralph-flow/graphs/` | **Graph，用户级** | 中 |
-| 插件内置（Flow：`loop` / `spec` / `create-graph`；Graph：`codewiki`） | 随插件发布，**不落盘** | 最低 |
+| `<项目根>/.dsh/ralph-flow/workflows/` | **仅本项目** | 最高 |
+| `$DSH_HOME/ralph-flow/workflows/`（缺省 `~/.dsh`） | **用户级** | 中 |
+| 插件内置（`loop` / `spec`） | 随插件发布，**不落盘** | 最低 |
 
 **项目根**与 dsh 原生 Skill 同一条规则：从会话的当前目录（`/cd` 之后按新目录）向上最近的含 `.git` 的祖先目录；没有 `.git` 就用该目录本身。同一仓库的任意子目录会话共享同一套资产与实例。**用户根** = `$DSH_HOME`（支持 `~`，空值视为未设置）或 `~/.dsh`。
 
 **工作流名 = 目录名**（单文件形态取文件名去掉扩展名）：`design-flow/workflow.yaml` 用 `/ralphflow-start design-flow <任务>` 或 `/ralphflow-design-flow <任务>` 启动。快捷入口 `/ralphflow-<工作流名>` 是**技能**，名字必须是小写 kebab（`[a-z0-9]+(-[a-z0-9]+)*`）；名字不合语法时**注册不了快捷入口**，我们会**如实告诉你原因与改法**（不静默跳过），而 `/ralphflow-start <工作流名> <任务>` 照旧可用。目录不存在时自己建（`mkdir -p .dsh/ralph-flow/workflows`）；只读操作（list / doctor / status）对目录缺失是容错的。
 
-解析顺序是**项目根 → 用户根 → 内置**（同一类别内）：同名工作流靠前的层**遮蔽**靠后的。Flow 与 Graph 不互相遮蔽；**跨类别同名是冲突**。所以你可以用用户级层覆盖内置，或在某个项目覆盖用户级版本。内置工作流只存在于插件目录，因此**始终是随插件发布的最新版本**；要定制就在项目根（或用户根）放一个同名文件。
+解析顺序是**项目根 → 用户根 → 内置**：同名工作流靠前的层**遮蔽**靠后的。所以你可以用用户级层覆盖内置，或在某个项目覆盖用户级版本。内置工作流只存在于插件目录，因此**始终是随插件发布的最新版本**；要定制就在项目根（或用户根）放一个同名文件。
 
-**无头运行**（`RALPH_FLOW_HEADLESS=1` 或插件配置 `ignoreWorkspaceWorkflows: true`）跳过上表的两行项目级目录，只认用户级与内置：被管理的业务仓库里放同名文件不会覆盖工厂内置的工作流，按项目级路径诊断也会被拒绝并说明原因。带顶层 `manual_step` 的 Flow / Graph 在无头模式下**加载期拒绝**——没有人能执行 `/ralphflow-continue` 放行审查门。
+**无头运行**（`RALPH_FLOW_HEADLESS=1` 或插件配置 `ignoreWorkspaceWorkflows: true`）跳过上表的两行项目级目录，只认用户级与内置：被管理的业务仓库里放同名文件不会覆盖工厂内置的工作流，按项目级路径诊断也会被拒绝并说明原因。带顶层 `manual_step` 的工作流在无头模式下**加载期拒绝**——没有人能执行 `/ralphflow-continue` 放行审查门。
 
 > 写完后运行 **`/ralphflow-doctor`**。输出里 `✅` = 该工作流可用，其下 `⚠️` 子项 = 能启动但有告警（不生效的键、成本提示等），`❌` = 加载期硬错误（该工作流无法加载）。**如果你刚写的工作流没出现在 doctor 的清单里，就是位置放错了**——它只会扫描上表列出的位置。
 
@@ -25,14 +23,14 @@
 资产的**参考根就是入口文件所在目录**：`do` / `check` 引用的**资产资源**（契约、模板、校验清单）用相对路径按它解析，执行者与验证者的提示词里都会带上同一个目录。于是这些资源放在资产目录里，用 `format.md`、`templates/page.md` 这样的相对路径指向，而不是复制进每一步的提示词：
 
 ```text
-.dsh/ralph-flow/graphs/codewiki/
-├── graph.yaml          # 入口：只写流程与验收
+.dsh/ralph-flow/workflows/my-flow/
+├── workflow.yaml       # 入口：只写流程与验收
 └── format.md           # 页面契约等长文：DO/CHECK 按相对路径引用
 ```
 
-**这个根只解析资产资源**：`output` 与「落点」一节声明的内容按用途分流（过程记录落实例产出目录，交付物落工作目录），见下文「产出目录与模板变量」。两条规则并行，互不改写。单文件形态 `<名字>.yaml` 的参考根是它所在的目录（`workflows/` 或 `graphs/`），共享资源放那里即可。
+**这个根只解析资产资源**：`output` 与「落点」一节声明的内容按用途分流（过程记录落实例产出目录，交付物落工作目录），见下文「产出目录与模板变量」。两条规则并行，互不改写。单文件形态 `<名字>.yaml` 的参考根是它所在的目录（`workflows/`），共享资源放那里即可。
 
-**入口是地图，做法在资源里**：入口（`workflow.yaml` / `graph.yaml`）每一步只留「做什么、交付什么」一句话，让人一眼看懂整条流程；动作序列、契约、字段表、校验清单与验收判据放进资产目录的文件（`steps/<id>.md`、`nodes/<id>.md` 或共用的一份 `format.md`），入口用相对路径指向。判断标准：把入口单独给人看，他能说清每一步在做什么；把入口单独给执行者，他能顺指针拿到全部做法。只有一步就能说清的工作（例如内置 `loop`）不拆，入口本身就是全部。
+**入口是地图，做法在资源里**：入口 `workflow.yaml` 每一步只留「做什么、交付什么」一句话，让人一眼看懂整条流程；动作序列、契约、字段表、校验清单与验收判据放进资产目录的文件（`steps/<id>.md` 或共用的一份 `format.md`），入口用相对路径指向。判断标准：把入口单独给人看，他能说清每一步在做什么；把入口单独给执行者，他能顺指针拿到全部做法。只有一步就能说清的工作（例如内置 `loop`）不拆，入口本身就是全部。
 
 > 本端把两类问题分得很清：
 >
@@ -72,70 +70,6 @@ steps:
 
 执行从**第一个**步骤开始。`on_pass: done` 结束工作流。
 
----
-
-## Graph 工作流
-
-Graph 是无环 DAG，但**格式与 Flow 一致**：同样用 `steps`、`id`、`desc`、`do`、`output`、`check`；只额外用 `depends_on` 声明上游。就绪步骤自动并行，每个步骤在自己的 Git worktree 里写，完成后合入 integration。**普通 Graph 只需要 `kind`、`description`、`steps`。**
-
-Graph 资产必须显式声明 `kind: graph`，且只放 `graphs/` 目录（Flow 资产只放 `workflows/`）。**跨类别同名是冲突**，启动前会拒绝。
-
-```yaml
-kind: graph
-description: 并行检查后汇总发布说明
-
-steps:
-  - id: tests
-    desc: 跑测试
-    do: 运行测试套件，记录命令、退出码与失败项。
-    output: tests.md
-    check: |
-      1. tests.md 记录了实际命令与退出码
-      2. 失败项若存在，写明原因与影响
-
-  - id: docs
-    desc: 核对文档
-    do: 核对版本号与文档一致性。
-    output: docs.md
-
-  - id: summary
-    desc: 汇总
-    do: 读取上游 tests.md 与 docs.md，写发布说明。
-    output: release.md
-    depends_on: [tests, docs]
-    check: null
-```
-
-字段：
-
-- `id` / `desc` / `do` / `output` / `check`：与 Flow 步骤同名同义；`output` 是产物路径，省略时默认 `<id>.md`
-- `depends_on`：Graph 唯一的额外字段，声明上游步骤
-- **上游 `output` 自动注入下游只读材料**，不需要写 `{fromNode, artifact}` 的 `inputs` 映射
-- `check` 是显式判据字符串，或 `check: null` 关闭；**没有固定默认 CHECK，也没有 `{mode: ...}` 对象**
-- Graph 只有单 CHECK：`check_voting` / `check_model` / `on_pass` / `on_fail` 是加载期硬错误
-- 旧版 `nodes` / `dependsOn` / `artifact` / `inputs` 已移除，不再兼容
-
-### 可选字段
-
-| 字段 | 作用 | 什么时候需要 |
-|------|------|--------------|
-| `manual_step: [summary]` | 人工审查门 | 某步需要你明确放行 |
-| 步骤 `execution: main` | 在主会话执行该步 | 需要和用户讨论（需要时） |
-
-没有并发数字：就绪步骤全部放行，由 DSH 的 agent 并发限制排队。Graph 不再有运行输入、共享资料、每步模型、workspace 资源/环境字段。
-
-### Graph 需要 Git
-
-Graph 依靠 Git worktree 做写隔离：每个步骤在自己的 worktree 写，完成后合入 integration，多个 agent 才不会互相覆盖。
-
-启动时如果工作区不是 Git 仓库、没有 HEAD，或有未提交改动，`ralphflow_start` 会返回一条给模型看的提示：**先问用户是否初始化 Git**；用户同意后由 AI 执行 `git init` / `git add -A` / `git commit -m baseline`，再重新启动。引擎不自动初始化，也不提供 `initGit` 参数。
-
-### 生命周期
-
-- 完成后归档报告并**保留** `state.json`、执行日志、产物与 worktree（取消同样保留）；宿主重开只标 `interrupted`，用户 `continue` 才继续。
-- `/ralphflow-cleanup` 只清干净、已登记的节点 worktree。
-- `/ralphflow-create` 是技能：Flow 直接按 `workflow-authoring` 设计；Graph 启动 `create-graph` Flow（grill → spec → tickets → graph），生成的资产只保存、不自动启动。
-- 写完后 `/ralphflow-doctor <名字或路径>`；Graph 错误按 Graph schema 报，不会伪装成 Flow 步骤错误。
 ---
 
 ## 步骤字段参考

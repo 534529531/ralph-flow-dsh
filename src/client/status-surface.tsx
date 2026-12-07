@@ -55,7 +55,6 @@ export const labels: Record<WorkflowStage, string> = {
   switching: "切换步骤中", done: "已完成", cancelled: "已取消", failed: "失败", unavailable: "状态不可用",
 };
 export const votes = { pending: "等待验证", running: "验证中", passed: "通过", failed: "未通过", infra: "验证者故障" };
-export const checks: Record<string, string> = { passed: "已通过", failed: "未通过", infra: "验证未跑成", pending: "待验证", skipped: "已跳过" };
 export const terminalStages: ReadonlySet<WorkflowStage> = new Set(["done", "cancelled", "failed"]);
 
 export interface StatusSize {
@@ -242,9 +241,6 @@ export const statusCss = `
 .ralphflow-status-action-dock { width: calc(100% - 2 * var(--dsh-composer-side-clearance) - 4 * var(--dsh-composer-dock-inset)); margin: 0 auto; }
 .ralphflow-status-action { box-sizing: border-box; width: 100%; max-width: calc(var(--dsh-composer-card-max-width) - 4 * var(--dsh-composer-dock-inset)); margin: 0 auto; display: flex; align-items: center; gap: 8px; padding: 4px 12px; border: 0; border-radius: var(--dsw-radius-md); background: var(--dsw-alias-bg-layer-2); box-shadow: var(--dsw-elevation-panel); color: var(--dsw-alias-label-primary); font-size: var(--dsh-content-font-size-secondary); line-height: var(--dsw-font-xs-13-line-height); min-height: 36px; --dsw-elevation-stroke-color: var(--dsw-alias-border-l1); }
 .ralphflow-status-action-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.ralphflow-status-pause { flex: none; margin-left: auto; padding: 3px 10px; border: 1px solid var(--dsw-alias-border-l1); border-radius: var(--dsw-radius-sm); background: var(--dsw-alias-bg-layer-1); color: var(--dsw-alias-label-primary); font: inherit; cursor: pointer; }
-.ralphflow-status-pause:hover:not(:disabled) { background: var(--dsw-alias-bg-module-platform); }
-.ralphflow-status-pause:disabled { opacity: .6; cursor: default; }
 /* The timeline broadcast row keeps its record role; only its radius/font move to tokens. */
 .ralphflow-notice { margin: 8px 0; padding: 8px 12px; border-radius: var(--dsw-radius-sm); background: var(--dsw-alias-bg-module-platform); color: inherit; font-size: var(--dsh-content-font-size-secondary); line-height: 1.6; overflow-wrap: anywhere; }
 .ralphflow-notice > summary { cursor: pointer; }
@@ -311,16 +307,14 @@ export function StatusControlView({
 }: StatusControlViewProps): ReactElement {
   const terminal = terminalStages.has(status.stage);
   const label = labels[status.stage];
-  const text = status.kind === "graph"
-    ? `${status.graph?.phase ?? label}${status.graph?.counts ? ` · ${status.graph.counts.completed}/${status.graph.counts.total}` : ""}`
-    : terminal ? `${label} · 报告` : `${status.step} · ${status.stage === "paused" ? `返工 ${status.failures} 次` : `第 ${status.failures + 1} 轮`} · ${label}`;
+  const text = terminal ? `${label} · 报告` : `${status.step} · ${status.stage === "paused" ? `返工 ${status.failures} 次` : `第 ${status.failures + 1} 轮`} · ${label}`;
   // The trigger lives in this tree, so this is the one place that owns focus return.
   const close = () => { onClose(); triggerRef?.current?.focus(); };
   const onEscape = (event: StatusEscapeEvent) => { closeStatusOnEscape(event, close); };
   return <div ref={rootRef} style={{ position: "relative" }} onKeyDown={Portal || !opened ? undefined : onEscape}>
     <button ref={triggerRef} type="button" className="ralphflow-status" data-ralphflow-status={status.id} data-stage={status.stage} data-connection={connection}
       aria-expanded={opened} aria-controls={opened ? id : undefined} aria-label="查看工作流状态" onClick={onToggle}
-      title={`${status.workflow} · ${status.kind === "graph" ? (status.graph?.current?.name ?? status.graph?.phase ?? "Graph") : status.step} · ${label}`}>
+      title={`${status.workflow} · ${status.step} · ${label}`}>
       {dot}
       <span>{text}{connection === "live" ? "" : " · 同步中"}</span>
     </button>
@@ -364,18 +358,8 @@ function StatusPopover({ id, status, connection, error, portal, placement, rootR
     {!terminal && nearLimit ? <div className="ralphflow-status-banner" role="status">本步返工接近上限 · {status.failures}/{status.maxFailures}</div> : null}
     {!terminal && status.hint ? <div className="ralphflow-status-hint">{status.hint}</div> : null}
     {!terminal ? <p className="ralphflow-status-task">{status.task}</p> : null}
-    {status.kind === "graph" && status.graph ? <div>
-      <div className="ralphflow-status-label">节点 · {status.graph.counts.completed}/{status.graph.counts.total} 已完成{status.graph.counts.running ? ` · ${status.graph.counts.running} 在飞` : ""}</div>
-      <ol className="ralphflow-status-steps" aria-label="Graph 节点">
-        {status.graph.nodes.map((node) => <li key={node.id} aria-current={node.current ? "step" : undefined}>
-          {node.current ? "→ " : ""}<strong>{node.id}</strong> · {node.name} · {node.label}{node.check.mode !== "disabled" ? ` · CHECK ${checks[node.check.status] ?? node.check.status}` : ""}{node.check.reworks ? ` · 返工 ${node.check.reworks} 次` : ""}
-        </li>)}
-      </ol>
-      {status.graph.integration ? <div className="ralphflow-status-label">集成分支 {status.graph.integration.branch} · 已接纳 {status.graph.integration.accepted}</div> : null}
-      <div className="ralphflow-status-label">交付 · 已交付 {status.graph.delivery.delivered} · 未接纳 {status.graph.delivery.unaccepted} · 未验证 {status.graph.delivery.unverified} · 未完成 {status.graph.delivery.unfinished}</div>
-    </div> : null}
-    {status.kind !== "graph" && !terminal ? <div className="ralphflow-status-label">本步返工 {status.failures} 次</div> : null}
-    {status.kind !== "graph" && !terminal && status.steps.length ? <div>
+    {!terminal ? <div className="ralphflow-status-label">本步返工 {status.failures} 次</div> : null}
+    {!terminal && status.steps.length ? <div>
       <div className="ralphflow-status-label">步骤</div>
       <ol className="ralphflow-status-steps" aria-label="工作流步骤">
         {status.steps.map((step) => <li key={step.id} aria-current={step.current ? "step" : undefined}>
@@ -383,7 +367,7 @@ function StatusPopover({ id, status, connection, error, portal, placement, rootR
         </li>)}
       </ol>
     </div> : null}
-    {status.kind !== "graph" && !terminal && status.votes.length ? <div>
+    {!terminal && status.votes.length ? <div>
       <div className="ralphflow-status-label">本轮验证 · {returned}/{status.votes.length} 已返回</div>
       <ul className="ralphflow-status-votes" aria-label={`本轮验证 · ${returned}/${status.votes.length} 已返回`}>
         {status.votes.map((vote) => <li key={vote.index}>验证者 {vote.index}/{status.votes.length} · {votes[vote.status]}

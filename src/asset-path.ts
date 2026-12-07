@@ -4,8 +4,6 @@
  * ```text
  * workflows/<name>/workflow.yaml      ← 目录形态（推荐）
  * workflows/<name>.yaml               ← 单文件形态（兼容）
- * graphs/<name>/graph.yaml
- * graphs/<name>.yaml
  * ```
  *
  * 两种形态的**参考根都是入口文件所在目录** —— 与 dsh 的 Skill 完全同构
@@ -19,15 +17,11 @@
 import fs from "node:fs";
 import path from "node:path";
 
-/** 目录形态的 Flow 入口文件名。 */
+/** 目录形态的资产入口文件名。 */
 export const FLOW_ENTRY_FILE = "workflow.yaml";
-/** 目录形态的 Graph 入口文件名。 */
-export const GRAPH_ENTRY_FILE = "graph.yaml";
 
-/** Flow 资产根目录名：目录形态的入口在 `workflows/<name>/` 下一层。 */
+/** 资产根目录名：目录形态的入口在 `workflows/<name>/` 下一层。 */
 const FLOW_ROOT_DIRNAME = "workflows";
-/** Graph 资产根目录名：目录形态的入口在 `graphs/<name>/` 下一层。 */
-const GRAPH_ROOT_DIRNAME = "graphs";
 
 /** 一个资产在某个目录里的候选入口：目录形态优先，其次是兼容的单文件形态。 */
 export function assetCandidates(dir: string, name: string, entryFile: string): string[] {
@@ -47,10 +41,9 @@ export function assetRootOf(entryPath: string | undefined): string | undefined {
 /**
  * 从入口路径推导资产名：目录形态取父目录名，单文件形态取文件名去掉扩展名。
  *
- * 目录形态的判据只有一条：入口文件位于**资产根**（`workflows/` / `graphs/`）下一层，
- * 即 `workflows/<name>/workflow.yaml`、`graphs/<name>/graph.yaml`。不在这一层里的
- * `workflow.yaml` / `graph.yaml` 是兼容形态的**单文件资产**（名为 `workflow` / `graph`），
- * 不能因为扩展名前缀恰好撞上固定入口名就被读成目录形态。
+ * 目录形态的判据只有一条：入口文件位于**资产根**（`workflows/`）下一层，
+ * 即 `workflows/<name>/workflow.yaml`。不在这一层里的 `workflow.yaml` 是兼容形态的
+ * **单文件资产**（名为 `workflow`），不能因为扩展名前缀恰好撞上固定入口名就被读成目录形态。
  *
  * 名字规则只写在路径层：doctor 的路径参数与以后任何「拿一个入口路径问名字」的调用都走这里，
  * 不在调用方各自 `path.basename(...).replace(...)`。
@@ -59,12 +52,7 @@ export function assetNameOf(entryPath: string): string {
   const base = path.basename(entryPath);
   const parentDir = path.dirname(entryPath);
   const rootDirName = path.basename(path.dirname(parentDir));
-  const expectedRoot = base === FLOW_ENTRY_FILE
-    ? FLOW_ROOT_DIRNAME
-    : base === GRAPH_ENTRY_FILE
-      ? GRAPH_ROOT_DIRNAME
-      : undefined;
-  return expectedRoot && rootDirName === expectedRoot
+  return base === FLOW_ENTRY_FILE && rootDirName === FLOW_ROOT_DIRNAME
     ? path.basename(parentDir)
     : assetNameFromFile(entryPath);
 }
@@ -82,7 +70,7 @@ export interface AssetEntry {
 }
 
 /**
- * 把一个路径解析成资产入口：入口文件本身，或包含 `workflow.yaml` / `graph.yaml` 的资产目录。
+ * 把一个路径解析成资产入口：入口文件本身，或包含 `workflow.yaml` 的资产目录。
  *
  * 只接受真实存在的文件或目录；解析不出来返回 undefined，由调用方说清合法形态。
  */
@@ -95,11 +83,8 @@ export function assetEntryAt(target: string): AssetEntry | undefined {
   }
   if (stat.isDirectory()) {
     const name = path.basename(target);
-    for (const entryFile of [FLOW_ENTRY_FILE, GRAPH_ENTRY_FILE]) {
-      const file = path.join(target, entryFile);
-      if (isFile(file)) return { file, name };
-    }
-    return undefined;
+    const file = path.join(target, FLOW_ENTRY_FILE);
+    return isFile(file) ? { file, name } : undefined;
   }
   if (!stat.isFile()) return undefined;
   return { file: target, name: assetNameOf(target) };
@@ -157,7 +142,7 @@ function isDirectory(target: string): boolean {
  * DO 与 CHECK 提示词里同一段「资产目录」说明（没有资产路径时返回 undefined）。
  *
  * 与 dsh 注入 Skill 资源根的两句同构（名词不同）：模型在 Skill 里见过同一个形状，迁过来没有
- * 新概念。**只在这里写一次** —— Flow/Graph × 执行者/验证者四处注入点都引用它。
+ * 新概念。**只在这里写一次** —— 执行者/验证者两处注入点都引用它。
  *
  * 这一节只说**资产资源**的参考根；过程记录与交付物的落点由 {@link placementSection} 说。
  */

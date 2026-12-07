@@ -30,9 +30,9 @@ next-step 消息，正在收尾的回合就会被续上；而且收件箱里的�
 （客户端 `inbox-definition` 的 `publication: () => "none"`），用户时间线上不会立刻多一行。
 所以播报**不用 inject**，用直接 append。
 
-## 运行期载体（唯八处注入会话的地方）
+## 运行期载体（唯六处注入会话的地方）
 
-`src/` 里出现注入 API 的文件**只能是**下面三个，且每次注入都带 `@delivery <class>` 标记
+`src/` 里出现注入 API 的文件**只能是**下面两个，且每次注入都带 `@delivery <class>` 标记
 （`scripts/delivery-classification-test.mjs` 的 S1 逐行强制）：
 
 | 文件 | 载体 | 类别 | 说明 |
@@ -43,18 +43,16 @@ next-step 消息，正在收尾的回合就会被续上；而且收件箱里的�
 | `src/index.ts` | `flushNotices` → `session.append!("user/message", queue[0], {surfaceOp:"append"})` | **播报** | 播报的挂起补齐（可见面尾部工具配对不平衡时先挂起）；与上一条同一个载体 |
 | `src/reset.ts` | `resetSurface` → `session.append("user/message", notice, …)` | **播报** | 重置前的可见告知；随后被同一次替换遮蔽（用户看得到、模型看不到） |
 | `src/reset.ts` | `resetSurface` → `session.append("user/message", handoff, …)` | **指令** | 交接稿：替换后上下文本身，永远与紧随其后的指令（DO）同生共死 |
-| `src/graph/engine.ts` | 节点 DO → `agent.followup(…)` | **指令** | 唤醒**子 agent**（节点 worker）执行本 attempt 的 DO；不是主会话投递 |
 
-`createUserMessage(` 只在 `src/index.ts` 出现（S1d）：Graph 节点消息是直接构造的
-`user` 消息（同一形状），不允许「在别处造消息、再想办法塞进会话」。
+`createUserMessage(` 只在 `src/index.ts` 出现（S1d）：不允许「在别处造消息、再想办法塞进会话」。
 
-## 运行期投递调用点（48 处）
+## 运行期投递调用点（30 处）
 
 端口是 `EnginePorts.deliverDirective` / `EnginePorts.deliverNotice` / `EnginePorts.deliverRound`（[`src/engine.ts`](../../src/engine.ts)），
 `ToolContext.deliverDirective`（[`src/tools.ts`](../../src/tools.ts)），
 `SkillContext.deliverNotice`（[`src/skills.ts`](../../src/skills.ts)）。调用点计数由 S3 钉住。
 
-### 指令（10 处：要模型干活 —— 9 处 `steer` + 1 处 `followup`）
+### 指令（6 处：要模型干活 —— 5 处 `steer` + 1 处 `followup`）
 
 | 文件 | 调用点 | 为什么是指令 |
 |---|---|---|
@@ -64,14 +62,11 @@ next-step 消息，正在收尾的回合就会被续上；而且收件箱里的�
 | `src/tools.ts` | `/ralphflow-rewind` 参数不完整 → 让模型追问 | 同上 |
 | `src/tools.ts` | `/ralphflow-rewind` 被拒绝 → 让模型转达 | 同上 |
 | `src/tools.ts` | 命令 shim（`kind:"directive"`）注入指令 | 模型必须去调同名工具 |
-| `src/tools.ts` | `/ralphflow-cleanup` 的结果交回模型转达 | 机械命令直接驱动引擎，结果由模型自然语言说明；暂停走宿主的停止按钮或状态面暂停按钮，没有命令 |
-| `src/tools.ts` | `/ralphflow-reset`、`/ralphflow-rewind` 对 Graph 实例的明确拒绝 | Graph 无步骤上下文 / 无环，必须说清不适用，而不是静默 |
-| `src/graph/engine.ts` | 节点 DO → 子 agent `followup` | 一个载体行（见上表）；子 agent 被唤醒执行，不是主会话 |
 
 启动类快捷入口（`/ralphflow-start`、`/ralphflow-<工作流>`）**不在**这张表里：它们是**技能**，
 指令随宿主注入的技能正文进对话（`dsh-tool-skill` 的 `agent/pre-step`），不是插件投的。
 
-### 播报（38 处：给人看的记录，不唤醒）
+### 播报（24 处：给人看的记录，不唤醒）
 
 `src/engine.ts` 的 `notify()`（19 处调用）全部是播报 —— 它逐字等于
 `deliverNotice(state, "[ralphflow] …", summary)`：
@@ -79,7 +74,7 @@ next-step 消息，正在收尾的回合就会被续上；而且收件箱里的�
 | 位置 | 播报内容 |
 |---|---|
 | `skipVerification` ×2 | 跳过对抗性验证（停审查门 / 直接推进） |
-| `pauseForUserStop` | 「已暂停：你停止了运行」——停止按钮或状态面暂停按钮触发的主动暂停（Flow / Graph 同一句） |
+| `pauseForUserStop` | 「已暂停：你停止了运行」——停止按钮触发的主动暂停 |
 | `launchVerification` | 「已交卷，独立验证者正在取证（无需操作）」 |
 | 投票进度 | 每票一行「验证者 i/N 通过 / 不通过 / 重试」 |
 | 投票基础设施故障 | 「N 张票故障，自动重试中（已通过的保留）」 |
@@ -94,7 +89,6 @@ next-step 消息，正在收尾的回合就会被续上；而且收件箱里的�
 | `src/index.ts` | turn-stopping 的「已暂停等你处理」 |
 | `src/engine.ts` | 被丢弃的手动重置的可见告知（`deliverNotice` 直调：文本自带前缀） |
 | `src/skills.ts` | 自定义工作流名不合语法 → **如实拒绝并说清原因**（`deliverNotice` 直调：绝不静默跳过） |
-| `src/graph/engine.ts` 的 `notify()`（15 处） | Graph 启动回执、节点交卷/完成、人工门打开、暂停/中断/取消/完成、CHECK 基础设施故障与返工上限、合入失败、恢复（含主节点恢复时补投继续指令）等 | 全部是给人看的记录；不唤醒主会话。Graph 的节点事件走同一分类 |
 
 ## 代码之外（测试替身 / e2e 夹具，台账）
 
@@ -118,6 +112,7 @@ next-step 消息，正在收尾的回合就会被续上；而且收件箱里的�
 | `scripts/skills-surface-test.mjs` | 技能面用例替身：真 `SkillRegistry` / `CommandRuntime` / `SessionTitleService`；`steer` 是空实现（只记技能注册与命令解析，不投递） |
 | `scripts/stop-pause-test.mjs` | 停止按钮=暂停用例替身：真 `Session` + steer/append 记录，模拟宿主 `turn/end aborted/user` |
 | `scripts/status-capsule-test.mjs` | 状态胶囊用例替身：cordis `ctx.inject` 替身触发槽位注册，不投递会话消息 |
+| `scripts/status-action-test.mjs` | 输入区提示条用例替身：cordis `ctx.inject` 替身触发槽位注册，不投递会话消息 |
 | `smoke-client.mts` | 历史客户端冒烟：cordis ctx 替身的 `inject:` 属性，不是会话投递 |
 
 ## 行为判据（谁在守）
@@ -134,4 +129,4 @@ next-step 消息，正在收尾的回合就会被续上；而且收件箱里的�
 | 真实运行复核（验证期间无新回合 / 四票齐后 replace + DO） | [`scripts/real-loop-wake-test.mjs`](../../scripts/real-loop-wake-test.mjs) R1/R2（含 R3 负对照） |
 | 分类完整性（漏一处即红） | [`scripts/delivery-classification-test.mjs`](../../scripts/delivery-classification-test.mjs) |
 
-状态 UI 的 `ctx.inject([服务名], …)` 是 Cordis 依赖装配；`ctx.slots.inject` 是 UI 槽装配，均不投递会话。新增 `src/status-service.ts`、`src/status-contract.ts`、`src/typert.ts`、`src/client/status-source.ts`、`src/client/status.tsx`、`src/client/viewer.tsx`、`src/client/phase.ts`（查看器的阶段投影，纯函数）、`src/client/selection.ts`（打开时看哪个资产的纯函数）、`src/unfinished.ts`（未完成项归一化）、`src/paths.ts`（项目根 / 用户根解析）、`src/owner.ts`（属主心跳，纯状态函数）、`src/facade.ts`、`src/assets.ts` 与 `src/graph/{asset,assets,check,state,report,workspace,agent-registry}.ts` 的投递计数均为零；Graph 只在 `src/graph/engine.ts` 增加了子 agent 唤醒（2 处指令）与 15 处播报。现有 53 个指令/播报调用点由 S3 钉住。
+状态 UI 的 `ctx.inject([服务名], …)` 是 Cordis 依赖装配；`ctx.slots.inject` 是 UI 槽装配，均不投递会话。新增 `src/status-service.ts`、`src/status-contract.ts`、`src/typert.ts`、`src/client/status-source.ts`、`src/client/status.tsx`、`src/client/viewer.tsx`、`src/client/phase.ts`（查看器的阶段投影，纯函数）、`src/client/selection.ts`（打开时看哪个资产的纯函数）、`src/unfinished.ts`（未完成项归一化）、`src/paths.ts`（项目根 / 用户根解析）、`src/owner.ts`（属主心跳，纯状态函数）的投递计数均为零。现有 30 个指令/播报调用点由 S3 钉住。

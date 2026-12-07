@@ -55,15 +55,14 @@ export const START_SKILL_DESCRIPTION = "Ralph Flow：用户点名 ralphflow，�
 /**
  * 工作流机制说明（`/ralphflow-start` 与 `/ralphflow-<工作流>` 的技能正文共享）。
  *
- * 只保留**技能层独有**的信息：执行者只负责当前步、验证者独立取证、用户决定的入口、
- * Graph 的调度边界。DO 已经写明的操作细节不在这里复述。
+ * 只保留**技能层独有**的信息：执行者只负责当前步、验证者独立取证、用户决定的入口。
+ * DO 已经写明的操作细节不在这里复述。
  */
 export const SHARED_MECHANISM = `## 工作流机制
 
 你只负责当前步：按工具返回的 DO 执行，交卷后由引擎投递下一步。
 独立验证者看不到本对话，它按本步判据自己取证；没过就返工，把反馈当定位线索。
-需要用户决定时调用 \`ask_user_question\`；用户点停止即暂停，等用户明确要求再继续。
-Graph 的节点由引擎并行调度，不需要催促或汇报进度。`;
+需要用户决定时调用 \`ask_user_question\`；用户点停止即暂停，等用户明确要求再继续。`;
 
 /**
  * `ralphflow-start` 的技能正文。**参数从用户那条消息里取**，所以正文是静态的：
@@ -77,7 +76,7 @@ const START_SKILL_CONTENT = `启动用户要求的 Ralph Flow 工作流。请调
 ${SHARED_MECHANISM}`;
 
 /**
- * `ralphflow-create` 的技能目录：正文（`SKILL.md`）与创建期参考（YAML 方言、Graph 写法、
+ * `ralphflow-create` 的技能目录：正文（`SKILL.md`）与创建期参考（YAML 方言、
  * Matt 原文）在同一处，资源按这个目录解析 —— 与 dsh 的文件技能同构
  * （`<name>/SKILL.md` 的根就是这个目录）。
  *
@@ -156,10 +155,6 @@ export interface SkillContext {
 export interface WorkflowSummary {
   name: string;
   desc: string;
-  /** 资产类别：Flow / Graph。清单与快捷技能共用同一份发现结果。 */
-  kind?: "flow" | "graph";
-  /** 步骤数或节点数（供状态面/列表展示，技能正文不依赖它）。 */
-  count?: number;
 }
 
 /** 技能注册器：把某工作区的工作流补登记成快捷技能（可重复调用，同名先到先得）。 */

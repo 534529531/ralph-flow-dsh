@@ -67,6 +67,14 @@ console.log("D1 委派请求只带 dsh 契约字段，不注入自造超时");
     !("timeoutMs" in (captured ?? {})) && !("deadline" in (captured ?? {})) && !("timeout" in (captured ?? {})) && !("controller" in (captured ?? {})),
     JSON.stringify(Object.keys(captured ?? {})));
 
+  // 验证契约只有工作流步骤一种：结构化判定字段只有 passed / reason，逐条证据与节点/尝试标识已删除。
+  const schema = captured?.request?.outputSchema;
+  check("结构化判定 schema 只要求 passed / reason",
+    schema?.type === "object" && JSON.stringify(schema.required) === JSON.stringify(["passed", "reason"]) &&
+      Object.keys(schema.properties ?? {}).sort().join(",") === "passed,reason" &&
+      !("evidence" in (schema?.properties ?? {})) && !("nodeId" in (schema?.properties ?? {})) && !("attemptId" in (schema?.properties ?? {})),
+    JSON.stringify(schema));
+
   const prompt = captured?.request?.prompt?.[0]?.text ?? "";
   check("CHECK 提示词含本步上下文与落点行", prompt.includes("## 本步上下文") && prompt.includes("## 落点"));
   check("CHECK 提示词含交付物（DO 的 output 承诺）", prompt.includes("交付物") && prompt.includes("实现的代码/文件"), prompt.slice(0, 400));

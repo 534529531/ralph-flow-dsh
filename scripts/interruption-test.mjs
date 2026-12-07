@@ -14,16 +14,12 @@
  *   F2 Flow：快速重启（心跳还新鲜）→ 不当场标；复查窗口后心跳没动 → 标中断；
  *   F3 Flow：另一个活着的 host 持续刷心跳 → 复查不误伤；
  *   F4 Flow：审查门 / 已暂停不因心跳缺失被动；
- *   F5 Flow：continue 从 host_restarted 恢复并重投 DO；
- *   G1 Graph：心跳过期 → interrupted（不是"引擎一创建就无条件中断"）；
- *   G2 Graph：快速重启 → 复查后 interrupted；
- *   G3 Graph：活着的 host 持续刷心跳 → 复查后仍是 running。
+ *   F5 Flow：continue 从 host_restarted 恢复并重投 DO。
  */
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { createEngine } from "../lib/engine.js";
-import { createFacade } from "../lib/facade.js";
 import { OWNER_HEARTBEAT_TTL_MS } from "../lib/owner.js";
 import { deliveryPorts } from "./helpers/ports.mjs";
 import { mkEnv, sleep, rfDir, mkTmp, cleanupTmp } from "./helpers/plugin-harness.mjs";
@@ -50,26 +46,6 @@ function flowState(sid, overrides = {}) {
 }
 
 function writeFlow(ws, id, state) {
-  const dir = path.dirname(statePathOf(ws, id));
-  fs.mkdirSync(dir, { recursive: true });
-  fs.writeFileSync(statePathOf(ws, id), JSON.stringify(state, null, 2));
-}
-
-function graphState(sid, beat) {
-  return {
-    kind: "graph", active: true, workflow_name: "mini", user_task: "中断用例", owner_session: sid,
-    owner_runtime: "dead-runtime", owner_heartbeat_at: beat,
-    artifacts_dir_name: "x", started_at: iso(), updated_at: iso(),
-    graph: {
-      asset: { id: "mini", name: "mini", nodes: [] }, asset_hash: "x", status: "running",
-      project: { mode: "artifact" },
-      attempts: [], verdicts: [], acceptances: [], human_todos: [], worktrees: [], rework_counts: {}, fault_retries: {},
-    },
-    history: [],
-  };
-}
-
-function writeGraph(ws, id, state) {
   const dir = path.dirname(statePathOf(ws, id));
   fs.mkdirSync(dir, { recursive: true });
   fs.writeFileSync(statePathOf(ws, id), JSON.stringify(state, null, 2));
@@ -157,58 +133,6 @@ console.log("F4 Flow：审查门 / 已暂停不因心跳缺失被动");
   check("审查门（已交卷、无在飞委派）不标中断", e.readState("gate-inst").paused === false);
   check("已暂停实例保持原样", e.readState("paused-inst").paused === true && e.readState("paused-inst").pause_reason === "user_stop");
   cleanupTmp(ws);
-}
-
-console.log("G1 Graph：心跳过期 → restore 标 interrupted");
-{
-  const ws = mkTmp("int-graph-stale");
-  const sid = "session-g1";
-  writeGraph(ws, "g1-inst", graphState(sid, Date.now() - OWNER_HEARTBEAT_TTL_MS - 5_000));
-  const env = mkEnv(ws, sid);
-  const facade = createFacade(ws, { ctx: env.ctx, ports: flowPorts([]) });
-  facade.restore();
-  const st = facade.graph.readState("g1-inst");
-  check("心跳过期 → interrupted", st.graph.status === "interrupted", JSON.stringify(st.graph.status));
-  check("原因 host_restarted", st.graph.pause_reason === "host_restarted", JSON.stringify(st.graph.pause_reason));
-  cleanupTmp(ws);
-}
-
-console.log("G2 Graph：快速重启 → 复查后 interrupted");
-{
-  const ws = mkTmp("int-graph-recheck");
-  const sid = "session-g2";
-  writeGraph(ws, "g2-inst", graphState(sid, Date.now()));
-  const env = mkEnv(ws, sid);
-  const facade = createFacade(ws, { ctx: env.ctx, ports: flowPorts([]) });
-  facade.restore();
-  check("心跳新鲜：不当场标中断", facade.graph.readState("g2-inst").graph.status === "running");
-  await sleep(180);
-  check("复查后 → interrupted", facade.graph.readState("g2-inst").graph.status === "interrupted",
-    JSON.stringify(facade.graph.readState("g2-inst").graph.status));
-  cleanupTmp(ws);
-}
-
-console.log("G3 Graph：活着的 host 持续刷心跳 → 复查不误伤");
-{
-  const ws = mkTmp("int-graph-live");
-  const sid = "session-g3";
-  writeGraph(ws, "g3-inst", graphState(sid, Date.now()));
-  const beat = setInterval(() => {
-    const st = JSON.parse(fs.readFileSync(statePathOf(ws, "g3-inst"), "utf-8"));
-    st.owner_heartbeat_at = Date.now();
-    fs.writeFileSync(statePathOf(ws, "g3-inst"), JSON.stringify(st, null, 2));
-  }, 20);
-  try {
-    const env = mkEnv(ws, sid);
-    const facade = createFacade(ws, { ctx: env.ctx, ports: flowPorts([]) });
-    facade.restore();
-    await sleep(200);
-    check("活着的属主心跳在走 → 仍是 running", facade.graph.readState("g3-inst").graph.status === "running",
-      JSON.stringify(facade.graph.readState("g3-inst").graph.status));
-  } finally {
-    clearInterval(beat);
-    cleanupTmp(ws);
-  }
 }
 
 console.log(`\n${pass} passed, ${fail} failed`);

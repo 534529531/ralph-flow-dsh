@@ -170,8 +170,9 @@ console.log("\nS5 工具/命令/技能描述：无 check 的步骤不得被描�
   await registered.commands.find((c) => c.name === "ralphflow-continue")
     .handler({ rawInput: "", agent: { session: { id: pid } }, signal: new AbortController().signal });
   const continueText = delivered.map((m) => JSON.stringify(m?.content ?? m)).join("\n");
-  check("ralphflow_start 描述只讲启动与返回 DO（≤100 字符）",
-    startDesc.length <= 100 && startDesc.includes("Flow 或 Graph") && startDesc.includes("DO") && startDesc.includes("Git"), startDesc);
+  check("ralphflow_start 描述只讲启动与返回 DO（≤100 字符），不再提 Git 隔离",
+    startDesc.length <= 100 && startDesc.includes("启动") && startDesc.includes("DO")
+      && !startDesc.includes("Git"), startDesc);
   check("ralphflow_submit 描述只讲交卷/剩余事项，不预告验证或 CHECK",
     submitDesc.includes("`unfinished`") && submitDesc.includes("留空") && submitDesc.includes("交卷结束本轮")
     && !submitDesc.includes("独立验证") && !submitDesc.includes("CHECK"), submitDesc);

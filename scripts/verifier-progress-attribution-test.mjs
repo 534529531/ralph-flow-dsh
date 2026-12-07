@@ -6,12 +6,11 @@
  * 私有辅助函数。
  *
  * 覆盖：
- *   P1 Graph 节点 CHECK 的进展记录从 `VerifyRequest.graph` 带出节点与 attempt 标识；
- *      Flow 步骤记录不带这两个键（两类工作流轨迹可区分）；
+ *   P1 工作流步骤验证只有一种提示词与一种进展归属：记录只带步骤、检查序号、子会话标识与
+ *      事件种类，任何事件与判定都不再带节点 / 尝试标识或逐条证据；
  *   P2 两票并发投票：交错派发的子会话事件各带自己的检查序号与子会话标识，
  *      无串台、无丢行，日志顺序与派发顺序一致；
  *   P3 投票验证与另一实例验证同进程并发：各实例执行日志只含本实例验证子会话；
- *   P4 Graph 引擎链路：节点 CHECK 期间实时落盘带 node/attempt 的记录，归档日志保留。
  */
 import fs from "node:fs";
 import os from "node:os";
@@ -30,8 +29,6 @@ const LIB = path.join(HERE, "..", "lib");
 const { createEngine } = await import(path.join(LIB, "engine.js"));
 const { runVerifier } = await import(path.join(LIB, "verify.js"));
 const { Context } = await import("@deepseek-ai/cordis");
-const { createFacade } = await import(path.join(LIB, "facade.js"));
-const { deliveryPorts } = await import(path.join(HERE, "helpers", "ports.mjs"));
 
 let pass = 0, fail = 0;
 function check(name, cond, extra = "") {
@@ -93,65 +90,36 @@ const flowReq = (signal, logEvent) => ({
   signal,
   ...(logEvent ? { logEvent } : {}),
 });
-const graphReq = (signal, logEvent, { nodeId = "node-a", attemptId = "attempt-7", checkIndex = 0, childIdLabel = "" } = {}) => ({
-  instId: "t-graph",
-  step: { id: nodeId, do: "执行节点", check: "核对节点产物", on_pass: "done" },
-  workflow: { name: "graph-attribution-probe", steps: [], manual_step: [] },
-  userTask: `验证归属验收${childIdLabel}`,
-  checkIndex,
-  artifactsRelDir: `.dsh/ralph-flow/artifacts/t-graph/nodes/${nodeId}/${attemptId}`,
-  signal,
-  ...(logEvent ? { logEvent } : {}),
-  graph: {
-    nodeId,
-    attemptId,
-    doInstruction: "执行节点",
-    artifact: { path: "artifacts/node-a.md", sha256: "0".repeat(64), size: 12 },
-    inputs: [],
-    criteriaText: "1. 产物真实存在",
-    criteria: ["产物真实存在"],
-    checkMode: "custom",
-    checkVersion: "sha256:" + "0".repeat(64),
-  },
-});
-
-console.log("P1 Graph 进展带节点与 attempt 标识；Flow 记录不带（两类轨迹可区分）");
+console.log("P1 工作流步骤验证只有一种提示词与一种进展归属");
 {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "rf-attr-p1-"));
-  const graphFile = path.join(dir, "graph.log");
-  const graph = pendingContext("child-graph");
-  const graphRunning = runVerifier({ ctx: graph.ctx }, graphReq(new AbortController().signal, fileLogger(graphFile)));
-  check("Graph 用例：验证确已启动并停在等待判定窗口", await waitFor(() => !!graph.release), "委派未发生");
-  await sleep(30); // 让「拿到回执 → 订阅事件」这段同步接线先跑完，再派发事件。
-  graph.ctx.emit("session/event", session("child-graph"), ev("step/start", { turn: 1, step: 1 }));
-  const graphPs = progressOf(parseJsonl(graphFile));
-  check("Graph 记录带 node 标识", graphPs[0]?.node === "node-a", JSON.stringify(graphPs[0]));
-  check("Graph 记录带 attempt 标识", graphPs[0]?.attempt === "attempt-7", JSON.stringify(graphPs[0]));
-  check("Graph 记录仍带步骤/节点、检查序号与子会话标识",
-    graphPs[0]?.step === "node-a" && graphPs[0]?.checkIndex === 0 && graphPs[0]?.childId === "child-graph",
-    JSON.stringify(graphPs[0]));
-  graph.release({
-    structured: { passed: true, reason: "graph-ok", evidence: [{ criterion: "产物真实存在", passed: true, evidence: "已读产物" }] },
-    output: [], stopReason: "completed",
-  });
-  const graphVerdict = await graphRunning;
-  check("Graph 判定不受进展记录影响", graphVerdict.status === "passed" && graphVerdict.reason === "graph-ok", JSON.stringify(graphVerdict));
-
   const flowFile = path.join(dir, "flow.log");
   const flow = pendingContext("child-flow");
   const flowRunning = runVerifier({ ctx: flow.ctx }, flowReq(new AbortController().signal, fileLogger(flowFile)));
-  check("Flow 用例：验证确已启动并停在等待判定窗口", await waitFor(() => !!flow.release), "委派未发生");
-  await sleep(30);
-  flow.ctx.emit("session/event", session("child-flow"), ev("tool/call", { turn: 1, step: 1, name: "read" }));
-  const flowPs = progressOf(parseJsonl(flowFile));
-  check("Flow 记录不带 node / attempt 键", flowPs[0] && !("node" in flowPs[0]) && !("attempt" in flowPs[0]),
-    JSON.stringify(flowPs[0]));
-  check("Flow 记录仍带步骤、检查序号与子会话标识",
-    flowPs[0]?.step === "work" && flowPs[0]?.checkIndex === 0 && flowPs[0]?.childId === "child-flow",
-    JSON.stringify(flowPs[0]));
-  flow.release({ structured: { passed: true, reason: "flow-ok" }, output: [], stopReason: "completed" });
-  const flowVerdict = await flowRunning;
-  check("Flow 判定不受进展记录影响", flowVerdict.status === "passed" && flowVerdict.reason === "flow-ok", JSON.stringify(flowVerdict));
+  check("验证确已启动并停在等待判定窗口", await waitFor(() => !!flow.release), "委派未发生");
+  await sleep(30); // 让「拿到回执 → 订阅事件」这段同步接线先跑完，再派发事件。
+  flow.ctx.emit("session/event", session("child-flow"), ev("step/start", { turn: 1, step: 1 }));
+  const lines = parseJsonl(flowFile).lines;
+  const ps = progressOf({ lines });
+  check("进展记录不带 node / attempt 键", ps[0] && !("node" in ps[0]) && !("attempt" in ps[0]), JSON.stringify(ps[0]));
+  check("进展记录仍带步骤、检查序号、子会话标识与事件种类",
+    ps[0]?.step === "work" && ps[0]?.checkIndex === 0 && ps[0]?.childId === "child-flow" && ps[0]?.kind === "step_start",
+    JSON.stringify(ps[0]));
+  check("进展记录保留可用的轮次 / 步骤序号元数据",
+    ps[0]?.turn === 1 && ps[0]?.stepNumber === 1, JSON.stringify(ps[0]));
+  const prompt = lines.find((line) => line.event === "verifier_prompt");
+  check("验证提示词只有工作流步骤一种形态",
+    !!prompt && String(prompt.prompt).includes("## 本步上下文") && String(prompt.prompt).includes("## 检查依据") &&
+      !String(prompt.prompt).includes("节点：") && !String(prompt.prompt).includes("## 完整 CHECK") &&
+      !String(prompt.prompt).includes("evidence"),
+    JSON.stringify(prompt?.prompt?.slice(0, 200)));
+  check("提示词日志不带 node / attempt 键",
+    prompt && !("node" in prompt) && !("attempt" in prompt), JSON.stringify(prompt));
+  flow.release({ structured: { passed: true, reason: "single-ok" }, output: [], stopReason: "completed" });
+  const verdict = await flowRunning;
+  check("判定只保留步骤级事实", verdict.status === "passed" && verdict.reason === "single-ok" &&
+    verdict.step_id === "work" && verdict.check_index === 0 && !("evidence" in verdict) &&
+    !("node_id" in verdict) && !("attempt_id" in verdict), JSON.stringify(verdict));
   forget(dir);
 }
 
@@ -386,159 +354,6 @@ steps:
     progressOf(parseJsonl(archivedLogOf(wsSolo, soloId))).every((line) => line.childId === "child-solo"));
   forget(wsVote);
   forget(wsSolo);
-}
-
-console.log("P4 Graph 引擎链路：并行节点 CHECK 的进展各带 node/attempt，归档完整");
-{
-  process.env.RALPHFLOW_GRAPH_ARTIFACT = "1";
-  const ws = wsOf("graph");
-  const graphDir = path.join(ws, RF, "graphs");
-  fs.mkdirSync(graphDir, { recursive: true });
-  fs.writeFileSync(path.join(graphDir, "attribution-graph.yaml"), `kind: graph
-steps:
-  - id: node-a
-    desc: A
-    do: do a
-    output: a.md
-    check: "1. a 产物存在"
-  - id: node-b
-    desc: B
-    do: do b
-    output: b.md
-    check: "1. b 产物存在"
-`, "utf-8");
-
-  // 验证委派的事实采集：真实 runVerifier + stub subagents，子会话标识按节点标签区分。
-  const activations = new Map();
-  const verifyReqs = [];
-  const verifyCtx = new Context();
-  verifyCtx.provide("subagents", {
-    getProvider: () => ({ capabilities: caps, inheritsParentContext: false }),
-    startActivation: async (spec) => {
-      const label = String(spec?.label ?? "");
-      const node = /Ralph Check: graph (\S+)/.exec(label)?.[1] ?? "unknown";
-      const childId = `child-${node}`;
-      let resolve;
-      const result = new Promise((r) => { resolve = r; });
-      activations.set(node, { childId, resolve, label });
-      return { childId, result };
-    },
-  });
-  verifyCtx.provide("tools", { schemas: () => [] });
-  verifyCtx.provide("agents", { get: () => undefined });
-
-  const mainSession = "session-graph-owner";
-  const main = {
-    id: mainSession,
-    session: { id: mainSession, header: { cwd: ws }, append() {} },
-    steer() {}, followup() {}, ctx: { get: () => undefined },
-  };
-  const agents = new Map([[mainSession, main]]);
-  let facade;
-  const hostCtx = {
-    tools: { register() {}, get() {}, schemas() { return []; }, view() { return { visible: new Map() }; } },
-    sessions: { get(id) { return agents.get(id)?.session; } },
-    agents: {
-      get(id) { return agents.get(id); },
-      async create(opts) {
-        const tools = [];
-        opts.setup?.({ tools: { register(definition) { tools.push(definition); return () => {}; }, restrict() {}, get() { return undefined; } } });
-        const agent = {
-          id: opts.sessionId,
-          session: { id: opts.sessionId, header: { cwd: opts.meta?.cwd }, append() {} },
-          followup() {
-            void (async () => {
-              const write = tools.find((tool) => tool.name === "ralphflow_artifact_write");
-              if (write) await write.execute({ content: `artifact-${opts.meta?.cwd ?? ""}` }, { agent, signal: new AbortController().signal });
-              await facade.submitFromAny(agent);
-            })();
-          },
-          async whenIdle() { await sleep(40); },
-        };
-        agents.set(opts.sessionId, agent);
-        return { agent, dispose: async () => {} };
-      },
-    },
-  };
-  facade = createFacade(ws, {
-    ctx: hostCtx,
-    ports: {
-      ...deliveryPorts(() => {}),
-      verify: (req) => { verifyReqs.push({ node: req.graph?.nodeId, attempt: req.graph?.attemptId }); return runVerifier({ ctx: verifyCtx }, req); },
-      log() {},
-    },
-  });
-  facade.ensureLayout();
-  const started = await facade.start("attribution-graph", "Graph 归属验收", mainSession);
-  check("Graph 实例已启动", started.ok, started.text);
-  check("两个并行节点 CHECK 都进入等待判定", await waitFor(() => activations.size === 2, 5000), JSON.stringify([...activations.keys()]));
-  await sleep(50);
-
-  const entry = facade.graph.listStates().filter((item) => item.state.workflow_name === "attribution-graph").at(-1);
-  const id = entry.id;
-  const attempts = entry.state.graph.attempts;
-  const attemptOf = (nodeId) => attempts.find((attempt) => attempt.node_id === nodeId)?.id;
-  check("引擎把节点与 attempt 事实交给验证委派",
-    verifyReqs.length === 2 &&
-      verifyReqs.some((req) => req.node === "node-a" && req.attempt === attemptOf("node-a")) &&
-      verifyReqs.some((req) => req.node === "node-b" && req.attempt === attemptOf("node-b")),
-    JSON.stringify(verifyReqs));
-
-  const dispatch = [
-    ["node-a", ev("step/start", { turn: 1, step: 1 })],
-    ["node-b", ev("step/start", { turn: 1, step: 1 })],
-    ["node-a", ev("tool/call", { turn: 1, step: 1, name: "read" })],
-    ["node-b", ev("tool/call", { turn: 1, step: 1, name: "grep" })],
-    ["node-a", ev("step/end", { turn: 1, step: 1 })],
-    ["node-b", ev("step/end", { turn: 1, step: 1 })],
-  ];
-  for (const [node, event] of dispatch) {
-    verifyCtx.emit("session/event", session(`child-${node}`), event);
-  }
-
-  const live = parseJsonl(logPathOf(ws, id));
-  const ps = progressOf(live);
-  check("并行节点 CHECK 的 6 个推进边界全部落盘", ps.length === 6, JSON.stringify(ps.map((line) => `${line.node}:${line.kind}`)));
-  check("每条记录带节点标识与对应 attempt 标识",
-    ps.every((line) => line.node === "node-a" || line.node === "node-b"),
-    JSON.stringify(ps));
-  check("每条记录的 attempt 与该节点本轮 attempt 一致",
-    ps.every((line) => line.attempt === attemptOf(line.node)),
-    JSON.stringify(ps.map((line) => ({ node: line.node, attempt: line.attempt, expected: attemptOf(line.node) }))));
-  check("每条记录带步骤/节点、检查序号与子会话标识，且与事件来源一致",
-    ps.every((line) => line.step === line.node && line.checkIndex === 0 && line.childId === `child-${line.node}`),
-    JSON.stringify(ps));
-  check("同一条执行日志里两节点轨迹交错但互不串台",
-    JSON.stringify(ps.map((line) => `${line.node}:${line.kind}`)) ===
-      JSON.stringify(dispatch.map(([node, event]) => `${node}:${({
-        "step/start": "step_start", "tool/call": "tool_call", "tool/result": "tool_result", "step/end": "step_end",
-      })[event.type]}`)),
-    JSON.stringify(ps.map((line) => `${line.node}:${line.kind}`)));
-
-  for (const node of ["node-a", "node-b"]) {
-    const activation = activations.get(node);
-    activation.resolve({
-      structured: { passed: true, reason: `${node}-ok`, evidence: [{ criterion: `${node === "node-a" ? "a" : "b"} 产物存在`, passed: true, evidence: "已读产物" }] },
-      output: [], stopReason: "completed",
-    });
-  }
-  check("Graph 实例完成", await waitFor(() => {
-    const current = facade.graph.listStates().find((item) => item.id === id);
-    return current?.state.graph.status === "completed";
-  }, 8000), JSON.stringify(facade.graph.listStates().find((item) => item.id === id)?.state.graph.status));
-
-  const archived = parseJsonl(archivedLogOf(ws, id));
-  const archPs = progressOf(archived);
-  check("归档执行日志保留并行节点 CHECK 的完整轨迹",
-    archPs.length === 6 &&
-      JSON.stringify(archPs.map((line) => `${line.node}:${line.attempt}:${line.kind}`)) ===
-        JSON.stringify(ps.map((line) => `${line.node}:${line.attempt}:${line.kind}`)),
-    JSON.stringify(archPs.map((line) => `${line.node}:${line.attempt}:${line.kind}`)));
-  check("Graph 记录不与 Flow 步骤轨迹混淆（node/attempt 只在 Graph 出现）",
-    archPs.every((line) => typeof line.node === "string" && typeof line.attempt === "string" && line.step === line.node),
-    JSON.stringify(archPs[0]));
-  delete process.env.RALPHFLOW_GRAPH_ARTIFACT;
-  forget(ws);
 }
 
 console.log(`\n${pass} passed, ${fail} failed`);

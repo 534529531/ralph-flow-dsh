@@ -29,7 +29,7 @@ export const REPO = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "
 export function buildPluginCopy(patches, label) {
   const dir = mkTmp(`build-${label}`);
   const srcDir = path.join(dir, "src");
-  // 整个 src/ 递归复制（Graph 与 client 子目录也是插件的一部分）；负对照补丁按
+  // 整个 src/ 递归复制（含 client 子目录）；负对照补丁按
   // 相对 src 的文件名应用，缺锚点由各 patch 自己大声失败。
   fs.cpSync(path.join(REPO, "src"), srcDir, { recursive: true });
   for (const [f, patch] of Object.entries(patches ?? {})) {
@@ -41,13 +41,10 @@ export function buildPluginCopy(patches, label) {
   for (const f of ["tsconfig.json", "package.json"]) {
     fs.copyFileSync(path.join(REPO, f), path.join(dir, f));
   }
-  // 内置工作流（loop/spec/create-graph）由 `lib/../workflows/<name>/workflow.yaml` 解析：
+  // 内置工作流（loop/spec）由 `lib/../workflows/<name>/workflow.yaml` 解析：
   // 漏了它，还原构建里连 `ralphflow_start loop` 都跑不起来（负对照会变成「构建不全」的证据，
   // 而不是修复的证据）。
   fs.cpSync(path.join(REPO, "workflows"), path.join(dir, "workflows"), { recursive: true });
-  if (fs.existsSync(path.join(REPO, "graphs"))) {
-    fs.cpSync(path.join(REPO, "graphs"), path.join(dir, "graphs"), { recursive: true });
-  }
   // 创建期参考跟着 `ralphflow-create` skill 的资源目录走（`src/skills.ts` 的 CREATE_SKILL_RESOURCES）。
   fs.cpSync(path.join(REPO, "skills"), path.join(dir, "skills"), { recursive: true });
   // 依赖解析：软链仓库的 node_modules（rmSync 不会跟进软链，清理是安全的）

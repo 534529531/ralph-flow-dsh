@@ -9,7 +9,7 @@
  * 本文件断言：
  *   T1  扫描器本身分得清「承诺」与「实测」（预置承诺必须被抓；`3 分钟前` 这类实测不误报）；
  *   T2  真跑一遍插件，把**所有用户/模型可见的文本**收集起来 → 零时长承诺，且新措辞在；
- *   T3  静态扫描运行时面（src/*.ts 剥注释、workflows/ 与 graphs/ 下的 YAML、README.md）→ 零时长承诺；
+ *   T3  静态扫描运行时面（src/*.ts 剥注释、workflows/ 下的 YAML 与 Markdown、README.md）→ 零时长承诺；
  *   T3b 新布局（目录形态入口与兼容单文件）确实在扫描范围内，且新布局里的承诺同样被抓；
  *   T4【负对照】把文案还原成修复前那句编造的时长承诺 → **同一个判据必然判不通过**。
  *
@@ -142,7 +142,7 @@ const fixed = await collectVisibleTexts(PLUGIN_ENTRY, "");
   cleanupTmp(fixed.ws);
 }
 
-console.log("\nT3 静态扫描运行时面（src/*.ts 剥注释、workflows/ 与 graphs/ 下的 YAML 与 Markdown、README.md）");
+console.log("\nT3 静态扫描运行时面（src/*.ts 剥注释、workflows/ 下的 YAML 与 Markdown、README.md）");
 {
   const files = scanRuntimeSurfaces(REPO);
   const bad = files.filter((f) => f.hits.length > 0);
@@ -152,10 +152,6 @@ console.log("\nT3 静态扫描运行时面（src/*.ts 剥注释、workflows/ 与
   for (const rel of [
     "workflows/loop/workflow.yaml",
     "workflows/spec/workflow.yaml",
-    "workflows/create-graph/workflow.yaml",
-    "graphs/codewiki/graph.yaml",
-    "graphs/codewiki/nodes/survey.md",
-    "graphs/codewiki/format.md",
   ]) {
     check(`内置资产的目录形态入口在扫描清单里：${rel}`, paths.includes(rel), paths.join("、"));
   }
@@ -172,8 +168,6 @@ console.log("\nT3b 新布局（目录形态入口与兼容单文件）真的在�
   const promises = [
     "workflows/folder/workflow.yaml",
     "workflows/single.yaml",
-    "graphs/folder/graph.yaml",
-    "graphs/single.yaml",
   ];
   for (const rel of promises) write(rel, "steps:\n  - id: only\n    do: 预计 3 分钟完成。\n");
   write("workflows/measured/workflow.yaml", "steps:\n  - id: only\n    do: 实测耗时 3m12s。\n");
