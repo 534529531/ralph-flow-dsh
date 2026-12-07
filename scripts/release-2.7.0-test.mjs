@@ -66,8 +66,9 @@ const EXPECTED_EXPORTS = {
 check("exports 公开入口未变", sameJson(pkg.exports, EXPECTED_EXPORTS), JSON.stringify(pkg.exports));
 check("main / types 未变", pkg.main === "lib/index.js" && pkg.types === "lib/index.d.ts", `${pkg.main} / ${pkg.types}`);
 
-const EXPECTED_FILES = ["lib", "workflows", "graphs", "cordis.patch.yml", "README.md", "skills"];
-check("发布 files 清单未变（仍是构建产物 + 资产）", sameJson([...(pkg.files ?? [])].sort(), [...EXPECTED_FILES].sort()), JSON.stringify(pkg.files));
+// #37 发布包表面收敛：files 清单移除已删除的 `graphs` 资产目录，只保留构建产物与单一工作流资产。
+const EXPECTED_FILES = ["lib", "workflows", "cordis.patch.yml", "README.md", "skills"];
+check("发布 files 清单收敛为构建产物 + 单一工作流资产", sameJson([...(pkg.files ?? [])].sort(), [...EXPECTED_FILES].sort()), JSON.stringify(pkg.files));
 
 const DSH_PEER_RANGE = "^0.2.0-rc.2 || ^0.2.1-rc.2 || ^0.2.2-alpha.2 || 0.2.2-rc.3";
 const EXPECTED_PEERS = [
