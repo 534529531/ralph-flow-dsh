@@ -5106,6 +5106,20 @@ export function createEngine(projectDir: string, ports: EnginePorts, runtime: Ru
     return { ok: true, text: lines.join("\n") };
   }
 
+  /**
+   * 目录形态的旧 Graph 资产（`graphs/<名字>/graph.yaml`）作为诊断目标。
+   *
+   * v3.0 不再识别 Graph 资产目录，它们不参与发现、加载或启动；但按工作区路径做单目标诊断时，
+   * 这类目录仍然真实存在，必须交给加载器给出「Graph 已在 v3.0 移除」硬错误（#34），
+   * 而不是含糊地报「里没有 workflow.yaml」。这里只生成诊断入口，不恢复任何 Graph 运行时。
+   */
+  function legacyGraphDiagnosisTarget(target: string): { file: string; name: string } | undefined {
+    try { if (!fs.statSync(target).isDirectory()) return undefined; } catch { return undefined; }
+    const file = path.join(target, "graph.yaml");
+    try { if (!fs.statSync(file).isFile()) return undefined; } catch { return undefined; }
+    return { file, name: path.basename(target) };
+  }
+
   /** `file` 是否位于 `dir` 之下（用于识别被无头模式忽略的项目级资产路径）。 */
   function insideDir(file: string, dir: string): boolean {
     const relative = path.relative(path.resolve(dir), path.resolve(file));
@@ -5129,8 +5143,8 @@ export function createEngine(projectDir: string, ports: EnginePorts, runtime: Ru
         };
       }
     }
-    // 1) 路径：工作区相对/绝对均可；入口文件或资产目录。
-    const entry = assetEntryAt(absolute);
+    // 1) 路径：工作区相对/绝对均可；入口文件、资产目录，或需要给出移除说明的旧 Graph 目录。
+    const entry = assetEntryAt(absolute) ?? legacyGraphDiagnosisTarget(absolute);
     if (entry) {
       // 按路径诊断 = 诊断**这个入口文件**：把 entry.file 交给加载器，不用 name 再解析一次。
       const loaded = loadWorkflow(entry.name, undefined, entry.file);

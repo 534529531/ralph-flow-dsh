@@ -294,6 +294,13 @@ async function main() {
     check("旧 Graph 资产按路径诊断给出 v3.0 移除硬错误",
       legacyGraph.ok === false && legacyGraph.text.includes("Graph 已在 v3.0 移除")
         && !legacyGraph.text.includes("未找到工作流"), legacyGraph.text);
+    // 旧 Graph 资产原本以 `<graphs>/<名字>/graph.yaml` 目录形态存在；按目录诊断
+    // （规范形态）同样必须给出 #34 的 v3.0 移除硬错误，而不是“没有 workflow.yaml”。
+    const legacyGraphDir = path.dirname(legacyGraphFile);
+    const legacyGraphByDir = engine.diagnose(legacyGraphDir);
+    check("旧 Graph 资产按目录诊断给出 v3.0 移除硬错误",
+      legacyGraphByDir.ok === false && legacyGraphByDir.text.includes("Graph 已在 v3.0 移除")
+        && !legacyGraphByDir.text.includes("没有 `workflow.yaml`"), legacyGraphByDir.text);
     const byName = engine.diagnose("folder-flow");
     check("工作流名参数仍可诊断", byName.ok === true && byName.text.includes("`folder-flow`"), byName.text.slice(0, 300));
     // doctor 的路径参数与 start 的名字必须解析出同一个资产：固定入口名恰好是资产名的前缀时

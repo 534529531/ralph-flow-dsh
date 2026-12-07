@@ -1,7 +1,7 @@
 /**
  * 只读查看器：右侧栏一个 tab，浏览工作流资产的步骤链、DO/CHECK 与当前阶段。
  *
- * 边界：没有启动、暂停、取消、审批、产物写入或运行选择控制；数据来自同一个
+ * 边界：没有启动、暂停、取消、放行、产物写入或运行选择控制；数据来自同一个
  * `ralphflowStatus` 只读流（与状态胶囊同源），不新开轮询、不碰运行状态。
  *
  * 视觉参考 Ralph 的只读步骤链：一个工作流选择器 + 步骤链 + 步骤 inspector；
@@ -247,7 +247,7 @@ function Header({
     </div>
     <p className="rv-meta">{meta}</p>
     {asset?.description ? <p className="rv-desc">{asset.description}</p> : null}
-    {flow && (flow.stage === "gate" || flow.stage === "paused") ? <div className="rv-callout"><strong>{STAGE_LABELS[flow.stage]}</strong> · {flow.hint} <span className="rv-foot">在聊天里继续或审批。</span></div> : null}
+    {flow && (flow.stage === "gate" || flow.stage === "paused") ? <div className="rv-callout"><strong>{STAGE_LABELS[flow.stage]}</strong> · {flow.hint} <span className="rv-foot">在聊天里继续或放行。</span></div> : null}
     {catalog.length > 0 ? <div className="rv-toolbar">
       <label className="rv-select-label">工作流</label>
       <WorkflowPicker catalog={catalog} name={name} running={running} onChoose={onChoose} />
@@ -390,7 +390,7 @@ export function registerViewerTab(ctx: Context, sourceOf: (sessionId: string) =>
         id: VIEWER_TAB_ID,
         order: 10,
         title: () => "RalphFlow 查看器（只读）",
-        description: () => "浏览工作流的步骤链、DO/CHECK 与当前状态；启动、继续与审批都在聊天里完成。",
+        description: () => "浏览工作流的步骤链、DO/CHECK 与当前状态；启动、继续与放行都在聊天里完成。",
       }],
     }), "ralphflow viewer tab type");
     face.slots.inject("sidebar.right.pane.tab", () => {
