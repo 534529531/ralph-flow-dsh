@@ -80,7 +80,6 @@ const css = `
   -webkit-font-smoothing: antialiased;
 }
 .ralphflow-viewer * { box-sizing: border-box; }
-.ralphflow-viewer .rv-mono { font-family: var(--rv-mono); }
 .ralphflow-viewer .rv-head { display: grid; gap: 8px; min-width: 0; max-width: 100%; }
 .ralphflow-viewer .rv-kicker { display: inline-flex; align-items: center; gap: 6px; color: var(--rv-muted); font: 9.5px/1.4 var(--rv-mono); letter-spacing: .09em; text-transform: uppercase; }
 .ralphflow-viewer .rv-kicker::before { content: ""; width: 6px; height: 6px; border-radius: 2px; background: var(--rv-accent); }
@@ -148,11 +147,8 @@ const css = `
 .ralphflow-viewer .rv-label { color: var(--rv-faint); font-size: 9.5px; font-weight: 700; letter-spacing: .07em; text-transform: uppercase; }
 .ralphflow-viewer .rv-pre { margin: 0; padding: 10px 11px; border-radius: 10px; background: var(--rv-card); box-shadow: inset 0 0 0 1px var(--rv-line); color: var(--rv-ink); font: 11.5px/1.7 var(--rv-mono); white-space: pre-wrap; overflow-wrap: anywhere; }
 .ralphflow-viewer .rv-note { margin: 0; color: var(--rv-muted); font-size: 11.5px; line-height: 1.6; overflow-wrap: anywhere; }
-.ralphflow-viewer .rv-meta-row { display: flex; flex-wrap: wrap; gap: 5px; }
 .ralphflow-viewer .rv-check-list { display: grid; gap: 8px; }
 .ralphflow-viewer .rv-check { display: grid; gap: 5px; }
-.ralphflow-viewer .rv-code { display: inline-block; padding: 3px 7px; border-radius: 6px; background: var(--rv-card); box-shadow: inset 0 0 0 1px var(--rv-line); color: var(--rv-ink); font: 10.5px/1.6 var(--rv-mono); overflow-wrap: anywhere; }
-.ralphflow-viewer .rv-list { margin: 0; padding-left: 18px; display: grid; gap: 4px; color: var(--rv-muted); font-size: 11.5px; line-height: 1.6; }
 .ralphflow-viewer .rv-foot { padding-top: 2px; color: var(--rv-faint); font-size: 10px; line-height: 1.5; }
 .ralphflow-viewer .rv-card-top { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-width: 0; color: var(--rv-faint); font: 9.5px/1.4 var(--rv-mono); letter-spacing: .02em; }
 .ralphflow-viewer .rv-card-top span:first-child { color: color-mix(in srgb, var(--rv-run) 55%, var(--rv-muted)); font-weight: 600; }
