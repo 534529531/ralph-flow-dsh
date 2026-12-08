@@ -7,7 +7,8 @@
  *      `loop` 与 `spec`，入口（`lib/index.*`）、客户端（`lib/client.*`）、类型入口与
  *      随包参考资料齐全，且不夹带 `src/`、`docs/`、`scripts/` 等开发目录；
  *   2. 包描述只描述单一工作流模型，不再出现「Flow 顺序状态机 + Graph DAG」式双轨表述；
- *   3. 包版本保持 2.7.1，不手动递增（v3.0.0 major 递增交给既有发版工作流）；
+ *   3. 包版本从根 `package.json` 动态读取（校验为合法非空 semver），并与
+ *      `package-lock.json` 保持一致，不再钉死历史版本；
  *   4. 构建脚本产出的客户端 bundle 在打包清单里可见。
  *
  * 前置：本测试读取 `lib/`，需先 `npm run build`（与 `release-2.7.0-test.mjs` 相同）。
@@ -17,10 +18,9 @@ import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { readPackedPackageInfo } from "./helpers/packed-package-info.mjs";
+import { isSemver } from "./helpers/semver.mjs";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
-/** 当前包版本：本切片只准备 v3.0.0 的包表面，版本号保持现状。 */
-const VERSION = "2.7.1";
 const readJson = (rel) => JSON.parse(fs.readFileSync(path.join(ROOT, rel), "utf-8"));
 
 let pass = 0;
@@ -32,6 +32,8 @@ function check(name, cond, extra = "") {
 
 const pkg = readJson("package.json");
 const lock = readJson("package-lock.json");
+/** 当前包版本：由根 `package.json` 动态给出，lock 与打包产物必须与它逐字一致。 */
+const VERSION = pkg.version;
 
 console.log("A) 包元数据只描述单一工作流模型");
 {
@@ -42,12 +44,12 @@ console.log("A) 包元数据只描述单一工作流模型");
   check("包描述不再出现「Flow 顺序状态机」式双轨表述", !/顺序状态机/.test(description), description);
 }
 
-console.log("\nB) 版本号保持现状，不手动递增");
+console.log("\nB) 包版本随根 package.json 动态一致");
 {
-  check(`package.json 版本仍为 ${VERSION}`, pkg.version === VERSION, `实际 ${pkg.version}`);
-  check(`package-lock.json 顶层与根包版本仍为 ${VERSION}`,
+  check("package.json 版本为合法非空 semver", isSemver(VERSION), `实际 ${JSON.stringify(VERSION)}`);
+  check("package-lock.json 顶层与根包版本与 package.json 一致",
     lock.version === VERSION && lock.packages?.[""]?.version === VERSION,
-    `${lock.version} / ${lock.packages?.[""]?.version}`);
+    `${lock.version} / ${lock.packages?.[""]?.version}，期望 ${VERSION}`);
 }
 
 console.log("\nC) 打包清单只含单一工作流资产");
