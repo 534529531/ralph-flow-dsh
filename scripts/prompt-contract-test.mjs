@@ -8,6 +8,7 @@ import { createEngine } from "../lib/engine.js";
 import { buildCheckPrompt, VERIFIER_PERSONA } from "../lib/verify.js";
 import { CREATE_SKILL_RESOURCES, SHARED_MECHANISM } from "../lib/skills.js";
 import { mkTmp, cleanupTmp } from "./helpers/plugin-harness.mjs";
+import { readPackedPackageInfo } from "./helpers/packed-package-info.mjs";
 
 const root = mkTmp("prompt-contract");
 process.env.HOME = `${root}/home`;
@@ -116,8 +117,8 @@ try {
   // The pointer must resolve in the published layout, not merely in this source checkout.
   const authoringRef = `${CREATE_SKILL_RESOURCES}/workflow-authoring.md`;
   assert(fs.readFileSync(authoringRef, "utf8").includes("进 DO 与 CHECK 提示词"));
-  const packResult = JSON.parse(execFileSync("npm", ["pack", "--json", "--ignore-scripts", "--pack-destination", root], { encoding: "utf8" }));
-  const pack = Array.isArray(packResult) ? packResult[0] : Object.values(packResult)[0];
+  const pack = readPackedPackageInfo(execFileSync("npm", ["pack", "--json", "--ignore-scripts", "--pack-destination", root], { encoding: "utf8" }));
+  assert(pack, "npm pack --json 输出无法识别为包信息");
   assert(pack.files.some((f) => f.path === "skills/ralphflow-create/workflow-authoring.md"));
   assert(pack.files.some((f) => f.path === "skills/ralphflow-create/SKILL.md"));
   fs.mkdirSync(`${root}/packed`);

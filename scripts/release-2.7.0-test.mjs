@@ -19,6 +19,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { readPackedPackageInfo } from "./helpers/packed-package-info.mjs";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 /** 发布说明对应的版本（v2.7.0 引入 verifier_progress）；发布说明按它归档。 */
@@ -129,28 +130,48 @@ const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "rf-release-"));
 try {
   const packed = spawnSync(NPM, ["pack", "--json", "--pack-destination", tmp], { cwd: ROOT, encoding: "utf-8", env: cleanEnv });
   check("npm pack 成功", packed.status === 0, (packed.stderr || "").slice(-300));
-  let info;
-  try { info = JSON.parse(packed.stdout || "[]")[0]; } catch { info = undefined; }
-  check("npm pack --json 返回包信息", Boolean(info?.filename), (packed.stdout || "").slice(0, 200));
+  const info = readPackedPackageInfo(packed.stdout);
+  check("npm pack --json 返回可识别的包信息（filename 与 files）", Boolean(info), (packed.stdout || "").slice(0, 200));
 
+  const expectedTgz = `ralphflow-dsh-${VERSION}.tgz`;
   const tgz = path.basename(info?.filename ?? "");
-  check(`包名为 ralphflow-dsh-${VERSION}.tgz`, tgz === `ralphflow-dsh-${VERSION}.tgz`, tgz);
+  check(`包名为 ${expectedTgz}`, tgz === expectedTgz, tgz);
 
-  const unpack = path.join(tmp, "unpack");
-  fs.mkdirSync(unpack);
-  const tar = spawnSync("tar", ["-xzf", path.join(tmp, tgz), "-C", unpack], { encoding: "utf-8", env: cleanEnv });
-  check("解包发布包成功", tar.status === 0, (tar.stderr || "").slice(-300));
+  const UNPACK_CHECKS = [
+    "解包发布包成功",
+    "包内 package.json 版本为 2.7.1",
+    "包内是构建产物 lib/（不含 src/）",
+    "构建产物可检索到 verifier_progress 能力",
+    "包内包含使用者文档与内置资产",
+  ];
+  /** 包信息不可用时逐条记失败，绝不拿空文件名去解包后抛未捕获异常。 */
+  const failChecks = (names, detail) => {
+    for (const name of names) { fail++; console.error(`  ✗ ${name}\n      ${detail}`); }
+  };
 
-  const packedPkg = JSON.parse(fs.readFileSync(path.join(unpack, "package", "package.json"), "utf-8"));
-  check("包内 package.json 版本为 2.7.1", packedPkg.name === "ralphflow-dsh" && packedPkg.version === VERSION, `${packedPkg.name}@${packedPkg.version}`);
-  check("包内是构建产物 lib/（不含 src/）", fs.existsSync(path.join(unpack, "package", "lib", "index.js")) && !fs.existsSync(path.join(unpack, "package", "src")));
+  if (tgz !== expectedTgz) {
+    failChecks(UNPACK_CHECKS, `包信息不可识别或文件名不可用：filename=${JSON.stringify(info?.filename)}`);
+  } else {
+    const unpack = path.join(tmp, "unpack");
+    fs.mkdirSync(unpack);
+    const tar = spawnSync("tar", ["-xzf", path.join(tmp, tgz), "-C", unpack], { encoding: "utf-8", env: cleanEnv });
+    check("解包发布包成功", tar.status === 0, (tar.stderr || "").slice(-300));
+    const unpackedManifest = path.join(unpack, "package", "package.json");
+    if (tar.status !== 0 || !fs.existsSync(unpackedManifest)) {
+      failChecks(UNPACK_CHECKS.slice(1), "解包失败或包内缺少 package.json");
+    } else {
+      const packedPkg = JSON.parse(fs.readFileSync(unpackedManifest, "utf-8"));
+      check("包内 package.json 版本为 2.7.1", packedPkg.name === "ralphflow-dsh" && packedPkg.version === VERSION, `${packedPkg.name}@${packedPkg.version}`);
+      check("包内是构建产物 lib/（不含 src/）", fs.existsSync(path.join(unpack, "package", "lib", "index.js")) && !fs.existsSync(path.join(unpack, "package", "src")));
 
-  const verifyJs = path.join(unpack, "package", "lib", "verify.js");
-  const verifyText = fs.existsSync(verifyJs) ? fs.readFileSync(verifyJs, "utf-8") : "";
-  check("构建产物可检索到 verifier_progress 能力", verifyText.includes("verifier_progress") && verifyText.includes("session/event"));
+      const verifyJs = path.join(unpack, "package", "lib", "verify.js");
+      const verifyText = fs.existsSync(verifyJs) ? fs.readFileSync(verifyJs, "utf-8") : "";
+      check("构建产物可检索到 verifier_progress 能力", verifyText.includes("verifier_progress") && verifyText.includes("session/event"));
 
-  const packedFiles = (info?.files ?? []).map((f) => f.path);
-  check("包内包含使用者文档与内置资产", packedFiles.includes("README.md") && packedFiles.some((p) => p.startsWith("workflows/")) && packedFiles.some((p) => p.startsWith("skills/")));
+      const packedFiles = info.files.map((f) => f.path);
+      check("包内包含使用者文档与内置资产", packedFiles.includes("README.md") && packedFiles.some((p) => p.startsWith("workflows/")) && packedFiles.some((p) => p.startsWith("skills/")));
+    }
+  }
 } finally {
   fs.rmSync(tmp, { recursive: true, force: true });
 }
