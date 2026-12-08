@@ -5202,28 +5202,26 @@ export function createEngine(projectDir: string, ports: EnginePorts, runtime: Ru
       catalogCache = { at: Date.now(), value };
       return value;
     } catch {
-      // 只读面绝不能因为某个坏资产/权限错误把宿主状态流打断：空目录比崩溃好。
+      // 只兜目录级不可恢复异常（例如列目录本身失败）：空目录比崩溃好，状态流绝不被打断。
       return [];
     }
   }
 
+  /**
+   * 逐资产投影：读不出 / 校验不通过的资产也作为目录条目返回，由条目自己的 `invalid` 与
+   * `problems` 说明原因、`steps` 为空；单个坏资产绝不让整份目录降级。外层 `viewerCatalog()`
+   * 的 `try/catch` 只兜目录级不可恢复异常（例如列目录本身失败）。
+   */
   function buildViewerCatalog(): ViewerAsset[] {
-    const entries = listWorkflows();
-    // 目录是只读面的一个整体：只要有一个资产**读不出来**（坏 YAML / 权限错误 / 引用的资产目录缺失），
-    // 就整份降级为空目录，绝不把半份目录送进状态流。下一次读取会重试，资产修好即恢复。
-    // 仅仅是定义校验不通过（例如无头运行拒绝人工审查门）仍按无效资产列出，由查看器显示原因。
-    const unreadable = entries.find((entry) => entry.invalid && entry.problems.some((problem) =>
-      problem.includes("YAML 解析失败") || problem.includes("未找到工作流") || problem.includes("无法加载")));
-    if (unreadable) throw new Error(`workflow asset unreadable: ${unreadable.name}`);
-    return entries.map((entry) => {
-      const loaded = loadWorkflow(entry.name);
-      const manual = new Set(loaded.def?.manual_step ?? []);
+    return listWorkflows().map((entry) => {
+      const def = entry.invalid ? null : loadWorkflow(entry.name).def;
+      const manual = new Set(def?.manual_step ?? []);
       return {
         name: entry.name,
         description: entry.desc,
         invalid: entry.invalid,
         problems: entry.problems,
-        steps: (loaded.def?.steps ?? []).map((step) => ({
+        steps: (def?.steps ?? []).map((step) => ({
           id: step.id,
           description: step.desc ?? "",
           do: step.do ?? "",

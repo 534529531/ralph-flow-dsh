@@ -6,7 +6,9 @@
  *   V1 目录为每个工作流资产给出步骤 ID / 描述 / DO / **全部** CHECK / input / output /
  *      onPass / onFail / 人工门标记，且不含类别判别、节点与依赖结构；
  *   V2 目录是短周期缓存：5 秒内返回同一份结果（资产改动不会立刻穿透），过期后重新读取；
- *   V3 资产损坏、入口文件权限错误、引用的资产目录缺失时返回空目录，且状态流仍可用。
+ *   V3 资产损坏、入口文件权限错误、引用的资产目录缺失时，坏资产以 `invalid: true` + `problems`
+ *      留在目录中、`steps` 为空，内置与有效项目级资产照常可见，且状态流仍可用；
+ *   V4 项目级资产与内置同名且损坏时，该名字只出现一次 `invalid` 条目（不额外补内置同名条目）。
  *
  * 测试从**真实工作流资产**读目录，不读引擎内部字段；失败场景用真实的坏 YAML、
  * EACCES 与已删除目录注入，缓存用可控时钟验证。
@@ -178,10 +180,10 @@ console.log("V1 目录字段：步骤链的全部元数据都来自真实资产"
 }
 
 /**
- * 失败场景的公共判据：目录必须降级为空，但同一引擎的状态流照常工作。
- * 每个场景用独立工作区，避免缓存与坏资产互相污染。
+ * 失败场景的公共判据：坏资产以 invalid 条目留在目录中，内置与有效项目级资产照常可见，
+ * 同一引擎的状态流照常工作。每个场景用独立工作区，避免缓存与坏资产互相污染。
  */
-async function failureScenario(title, setup) {
+async function failureScenario(title, badName, setup) {
   const ws = newWorkspace();
   const engine = mkEngine(ws);
   engine.ensureLayout();
@@ -191,9 +193,20 @@ async function failureScenario(title, setup) {
   ]);
   setup(engine.workflowsDir);
   const catalog = engine.viewerCatalog();
-  check(`${title}：viewerCatalog 返回空目录而不是半份目录`,
-    Array.isArray(catalog) && catalog.length === 0,
+  const find = (name) => catalog.find((item) => item.name === name);
+  const bad = find(badName);
+
+  check(`${title}：坏资产以 invalid 条目留在目录中（目录不为空）`,
+    Array.isArray(catalog) && catalog.length > 0 && bad !== undefined && bad.invalid === true,
     JSON.stringify(catalog.map((item) => ({ name: item.name, invalid: item.invalid }))));
+  check(`${title}：坏资产的 problems 非空、steps 为空、字段集合不变`,
+    Array.isArray(bad?.problems) && bad.problems.length > 0 && same(bad?.steps, [])
+      && same(Object.keys(bad ?? {}).sort(), EXPECTED_ASSET_KEYS),
+    JSON.stringify(bad && { problems: bad.problems.slice(0, 2), steps: bad.steps, keys: Object.keys(bad) }));
+  check(`${title}：内置 loop / spec 与有效项目级资产照常可见`,
+    find("loop")?.invalid === false && find("spec")?.invalid === false
+      && find("only-flow")?.invalid === false && (find("only-flow")?.steps.length ?? 0) > 0,
+    JSON.stringify(catalog.map((item) => ({ name: item.name, invalid: item.invalid, steps: item.steps.length }))));
 
   const sid = `session-${title}`;
   const started = engine.start("only-flow", "查看器读取失败时状态流仍可用", sid);
@@ -205,12 +218,12 @@ async function failureScenario(title, setup) {
   fs.rmSync(ws, { recursive: true, force: true });
 }
 
-console.log("V3 读取失败：空目录 + 状态流可用");
-await failureScenario("资产损坏（YAML 解析失败）", (dir) => {
+console.log("V3 读取失败：坏资产 invalid 暴露 + 有效资产可见 + 状态流可用");
+await failureScenario("资产损坏（YAML 解析失败）", "broken-yaml", (dir) => {
   writeFlow(dir, "broken-yaml", ["description: 坏资产", "steps: ["]);
 });
 
-await failureScenario("入口文件权限错误（EACCES）", (dir) => {
+await failureScenario("入口文件权限错误（EACCES）", "unreadable", (dir) => {
   const entry = path.join(dir, "unreadable.yaml");
   writeFlow(dir, "unreadable", ["description: 不可读资产", ...VALID_STEP]);
   fs.chmodSync(entry, 0o000);
@@ -233,7 +246,7 @@ await failureScenario("入口文件权限错误（EACCES）", (dir) => {
   process.once("exit", () => { try { fs.chmodSync(entry, 0o600); } catch {} });
 });
 
-await failureScenario("资产目录缺失（引用的子工作流目录被删除）", (dir) => {
+await failureScenario("资产目录缺失（引用的子工作流目录被删除）", "needs-child", (dir) => {
   const childDir = path.join(dir, "removed-child");
   writeFlow(childDir, "workflow", ["description: 稍后被删除的子工作流", ...VALID_STEP]);
   writeFlow(dir, "needs-child", [
@@ -250,6 +263,29 @@ await failureScenario("资产目录缺失（引用的子工作流目录被删除
   ]);
   fs.rmSync(childDir, { recursive: true, force: true });
 });
+
+console.log("V4 同名遮蔽：损坏的项目级资产只留一个 invalid 条目");
+{
+  const ws = newWorkspace();
+  const engine = mkEngine(ws);
+  engine.ensureLayout();
+  writeFlow(engine.workflowsDir, "only-flow", [
+    "description: 有效项目级资产",
+    ...VALID_STEP,
+  ]);
+  writeFlow(engine.workflowsDir, "loop", ["description: 项目级 loop 坏资产", "steps: ["]);
+
+  const catalog = engine.viewerCatalog();
+  const loops = catalog.filter((item) => item.name === "loop");
+  check("损坏的项目级 loop 只出现一次且为 invalid（不为内置补出第二个同名条目）",
+    loops.length === 1 && loops[0].invalid === true && loops[0].problems.length > 0 && loops[0].steps.length === 0,
+    JSON.stringify({ loops: loops.map((item) => ({ invalid: item.invalid, problems: item.problems.slice(0, 2) })), catalog: catalog.map((item) => item.name) }));
+  check("同名遮蔽不影响其他内置与有效资产",
+    catalog.find((item) => item.name === "spec")?.invalid === false
+      && catalog.find((item) => item.name === "only-flow")?.invalid === false,
+    JSON.stringify(catalog.map((item) => ({ name: item.name, invalid: item.invalid }))));
+  fs.rmSync(ws, { recursive: true, force: true });
+}
 
 fs.rmSync(home, { recursive: true, force: true });
 console.log(`\n${passed} passed, ${failed} failed`);
