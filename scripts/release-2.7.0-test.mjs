@@ -1,10 +1,11 @@
 /**
  * v2.7.0 发布验收（#22）：把已实现的 `verifier_progress` 能力作为一次向后兼容的
- * minor 版本交付给下游。发布说明与能力属于 v2.7.0；包版本在后续补丁发版里继续递增
- * 到 2.7.1，所以「当前包版本」与「v2.7.0 发布说明内容」分开断言。
+ * minor 版本交付给下游。发布说明与能力属于 v2.7.0；包版本在后续发版里继续递增，
+ * 所以「当前包版本」从根 `package.json` 动态读取，「v2.7.0 发布说明内容」仍按键归档断言。
  *
  * 验收面选在**发布接缝**上，不碰引擎内部：
- *   1. `package.json` / `package-lock.json` 的版本是 2.7.1，公开契约与 2.6.0 逐项一致
+ *   1. 从根 `package.json` 动态读取当前版本（校验为合法非空 semver），并校验
+ *      `package-lock.json` 与打包产物逐字一致；公开契约与 2.6.0 逐项一致
  *      （工具/命令/工作流 YAML 方言不在本测试里重验，由既有 `*-test.mjs` 套件钉住）；
  *   2. 面向使用者的文档说明 `verifier_progress` 事件、字段与精简元数据约束，并与既有
  *      执行日志文档互链；
@@ -20,12 +21,11 @@ import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { readPackedPackageInfo } from "./helpers/packed-package-info.mjs";
+import { isSemver } from "./helpers/semver.mjs";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 /** 发布说明对应的版本（v2.7.0 引入 verifier_progress）；发布说明按它归档。 */
 const RELEASE_VERSION = "2.7.0";
-/** 当前包版本：v2.7.1 补丁发版在 2.7.0 基础上递增，package.json / lock / 打包产物三处必须逐字一致。 */
-const VERSION = "2.7.1";
 const readJson = (rel) => JSON.parse(fs.readFileSync(path.join(ROOT, rel), "utf-8"));
 const readText = (rel) => fs.readFileSync(path.join(ROOT, rel), "utf-8");
 
@@ -49,11 +49,13 @@ function sameJson(a, b) {
 
 const pkg = readJson("package.json");
 const lock = readJson("package-lock.json");
+/** 当前包版本：由根 `package.json` 动态给出，package.json / lock / 打包产物三处必须逐字一致。 */
+const VERSION = pkg.version;
 
 // ── 1. 版本 ────────────────────────────────────────────────────────────────
-check("package.json 版本为 2.7.1", pkg.version === VERSION, `实际 ${pkg.version}`);
-check("package-lock.json 顶层版本为 2.7.1", lock.version === VERSION, `实际 ${lock.version}`);
-check("package-lock.json 根包版本为 2.7.1", lock.packages?.[""]?.version === VERSION, `实际 ${lock.packages?.[""]?.version}`);
+check("package.json 版本为合法非空 semver", isSemver(VERSION), `实际 ${JSON.stringify(VERSION)}`);
+check("package-lock.json 顶层版本与 package.json 一致", lock.version === VERSION, `实际 ${lock.version}，期望 ${VERSION}`);
+check("package-lock.json 根包版本与 package.json 一致", lock.packages?.[""]?.version === VERSION, `实际 ${lock.packages?.[""]?.version}，期望 ${VERSION}`);
 
 // ── 2. 公开契约无破坏性变化 ──────────────────────────────────────────────────
 check("运行时依赖仍只有 js-yaml（零新增依赖）", sameJson(pkg.dependencies, { "js-yaml": "^4.1.1" }), JSON.stringify(pkg.dependencies));
@@ -139,7 +141,7 @@ try {
 
   const UNPACK_CHECKS = [
     "解包发布包成功",
-    "包内 package.json 版本为 2.7.1",
+    "包内 package.json 版本与根 package.json 一致",
     "包内是构建产物 lib/（不含 src/）",
     "构建产物可检索到 verifier_progress 能力",
     "包内包含使用者文档与内置资产",
@@ -161,7 +163,7 @@ try {
       failChecks(UNPACK_CHECKS.slice(1), "解包失败或包内缺少 package.json");
     } else {
       const packedPkg = JSON.parse(fs.readFileSync(unpackedManifest, "utf-8"));
-      check("包内 package.json 版本为 2.7.1", packedPkg.name === "ralphflow-dsh" && packedPkg.version === VERSION, `${packedPkg.name}@${packedPkg.version}`);
+      check("包内 package.json 版本与根 package.json 一致", packedPkg.name === "ralphflow-dsh" && packedPkg.version === VERSION, `${packedPkg.name}@${packedPkg.version}，期望 ${VERSION}`);
       check("包内是构建产物 lib/（不含 src/）", fs.existsSync(path.join(unpack, "package", "lib", "index.js")) && !fs.existsSync(path.join(unpack, "package", "src")));
 
       const verifyJs = path.join(unpack, "package", "lib", "verify.js");
