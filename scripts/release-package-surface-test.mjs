@@ -16,6 +16,7 @@ import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { readPackedPackageInfo } from "./helpers/packed-package-info.mjs";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 /** 当前包版本：本切片只准备 v3.0.0 的包表面，版本号保持现状。 */
@@ -63,17 +64,22 @@ console.log("\nC) 打包清单只含单一工作流资产");
     !k.startsWith("npm_config_") && !k.startsWith("npm_package_") && k !== "npm_lifecycle_event" && k !== "npm_lifecycle_script"));
   const packed = spawnSync(NPM, ["pack", "--dry-run", "--json"], { cwd: ROOT, encoding: "utf-8", env: cleanEnv });
   check("npm pack --dry-run 成功", packed.status === 0, packed.stderr || packed.stdout);
-  let info;
-  try { info = JSON.parse(packed.stdout || "[]")[0]; } catch { info = undefined; }
-  const packedFiles = (info?.files ?? []).map((f) => f.path);
+  const info = readPackedPackageInfo(packed.stdout);
+  const hasInfo = Boolean(info);
+  const packedFiles = hasInfo ? info.files.map((f) => f.path) : [];
+  check("npm pack --dry-run --json 返回可识别的包信息（filename 与 files）", hasInfo, (packed.stdout || "").slice(0, 200));
   check("npm pack --dry-run --json 返回文件清单", packedFiles.length > 0, (packed.stdout || "").slice(0, 200));
 
+  // 空包信息或空清单不得让「不含某类文件」的断言空转通过：先要求清单真实存在。
+  const hasFileList = hasInfo && packedFiles.length > 0;
   check(`打包产物文件名按当前版本 ${VERSION} 生成`,
     info?.filename === `ralphflow-dsh-${VERSION}.tgz`, String(info?.filename));
-  check("打包清单不含任何 graphs/ 文件", packedFiles.every((p) => !p.startsWith("graphs/")), packedFiles.filter((p) => p.startsWith("graphs/")).join(", "));
+  check("打包清单不含任何 graphs/ 文件",
+    hasFileList && packedFiles.every((p) => !p.startsWith("graphs/")),
+    hasFileList ? packedFiles.filter((p) => p.startsWith("graphs/")).join(", ") : "包信息不可识别或清单为空");
   check("打包清单不夹带已删除的 Graph 资产或设计/证据目录",
-    packedFiles.every((p) => !/^(graphs|docs|e2e-harness|cmd-probe)\//.test(p) && !p.includes("create-graph") && !p.includes("codewiki")),
-    packedFiles.filter((p) => /^(graphs|docs|e2e-harness|cmd-probe)\//.test(p) || p.includes("create-graph") || p.includes("codewiki")).join(", "));
+    hasFileList && packedFiles.every((p) => !/^(graphs|docs|e2e-harness|cmd-probe)\//.test(p) && !p.includes("create-graph") && !p.includes("codewiki")),
+    hasFileList ? packedFiles.filter((p) => /^(graphs|docs|e2e-harness|cmd-probe)\//.test(p) || p.includes("create-graph") || p.includes("codewiki")).join(", ") : "包信息不可识别或清单为空");
 
   const workflowFiles = packedFiles.filter((p) => p.startsWith("workflows/")).sort();
   check("工作流资产只含 loop 与 spec",
@@ -100,8 +106,8 @@ console.log("\nC) 打包清单只含单一工作流资产");
   const missing = required.filter((p) => !packedFiles.includes(p));
   check("入口、客户端与随包参考资料齐全", missing.length === 0, `缺少 ${missing.join(", ")}`);
   check("打包清单不含源码与开发脚本",
-    packedFiles.every((p) => !p.startsWith("src/") && !p.startsWith("scripts/") && !p.startsWith("node_modules/")),
-    packedFiles.filter((p) => /^(src|scripts|node_modules)\//.test(p)).join(", "));
+    hasFileList && packedFiles.every((p) => !p.startsWith("src/") && !p.startsWith("scripts/") && !p.startsWith("node_modules/")),
+    hasFileList ? packedFiles.filter((p) => /^(src|scripts|node_modules)\//.test(p)).join(", ") : "包信息不可识别或清单为空");
 }
 
 console.log(`\n${fail === 0 ? "PASS" : "FAIL"}: ${pass} passed, ${fail} failed`);

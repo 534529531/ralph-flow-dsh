@@ -9,13 +9,14 @@ import { Context } from "@deepseek-ai/cordis";
 import { evaluatePluginCompatibility } from "@deepseek-ai/dsh-app-boot";
 import { ClientModuleRegistry } from "@deepseek-ai/dsh-client-modules";
 import { loadNoticeClient } from "./helpers/notice-client.mjs";
+import { readPackedPackageInfo } from "./helpers/packed-package-info.mjs";
 
 const root = fs.mkdtempSync(path.join(os.tmpdir(), "rf-client-package-"));
 try {
   const pack = spawnSync("npm", ["pack", "--json", "--pack-destination", root], { encoding: "utf8" });
   assert.equal(pack.status, 0, pack.stderr);
-  const packResult = JSON.parse(pack.stdout);
-  const packed = Array.isArray(packResult) ? packResult[0] : Object.values(packResult)[0];
+  const packed = readPackedPackageInfo(pack.stdout);
+  assert(packed, `npm pack --json 输出无法识别为包信息: ${(pack.stdout ?? "").slice(0, 300)}`);
   assert(packed.files.some((f) => f.path === "lib/client.js"));
   assert(packed.files.some((f) => f.path === "lib/client/index.d.ts"));
   assert(packed.files.some((f) => f.path === "lib/typert.js"));
