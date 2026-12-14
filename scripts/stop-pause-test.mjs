@@ -16,9 +16,8 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { Context } from "@deepseek-ai/cordis";
-import { Session, SESSION_FORMAT_VERSION } from "@deepseek-ai/dsh-session";
 import * as plugin from "../lib/index.js";
-import { captureAppends, toolOf, execTool, textOf, sleep, rfDir, instanceDirs, readStateFile } from "./helpers/plugin-harness.mjs";
+import { captureAppends, toolOf, execTool, textOf, sleep, rfDir, instanceDirs, readStateFile, createTestSession } from "./helpers/plugin-harness.mjs";
 
 // HOME 隔离：全局工作流目录在 ~/.dsh 下，测试绝不读写真实 HOME。
 process.env.HOME = fs.mkdtempSync(path.join(os.tmpdir(), "ralphflow-home-"));
@@ -36,7 +35,7 @@ function mkEnv(ws, opts = {}) {
   const agents = new Map();
   const background = { created: 0, disposed: 0 };
   const listeners = new Map();
-  const session = Session.create(sid, [], { version: SESSION_FORMAT_VERSION, id: sid, createdAt: Date.now(), cwd: ws, isSeeded: false }, 0);
+  const session = createTestSession(sid, ws);
   const scopedTools = [];
   const agent = {
     id: sid,

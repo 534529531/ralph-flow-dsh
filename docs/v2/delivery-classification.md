@@ -111,7 +111,8 @@ next-step 消息，正在收尾的回合就会被续上；而且收件箱里的�
 | `scripts/round-turn-test.mjs` | 真实运行用例：真实 `AgentLoop` + 真实 `Session`；stub 模型在 DO 之后主动结束回合，验「提醒落 next-turn 还是 next-step」（负对照把载体还原成 `steer`） |
 | `scripts/skills-surface-test.mjs` | 技能面用例替身：真 `SkillRegistry` / `CommandRuntime` / `SessionTitleService`；`steer` 是空实现（只记技能注册与命令解析，不投递） |
 | `scripts/stop-pause-test.mjs` | 停止按钮=暂停用例替身：真 `Session` + steer/append 记录，模拟宿主 `turn/end aborted/user` |
-| `scripts/status-capsule-test.mjs` | 状态胶囊用例替身：cordis `ctx.inject` 替身触发槽位注册，不投递会话消息 |
+| `scripts/session-panel-activity-test.mjs` | 工作流活动用例替身：cordis `ctx.inject` 替身触发活动注册与快照，不投递会话消息 |
+| `scripts/session-panel-activity-detail-test.mjs` | 工作流活动详情用例替身：cordis `ctx.inject` / `ctx.slots.inject` 替身触发展开详情与行尾按钮注册，不投递会话消息 |
 | `scripts/status-action-test.mjs` | 输入区提示条用例替身：cordis `ctx.inject` 替身触发槽位注册，不投递会话消息 |
 | `smoke-client.mts` | 历史客户端冒烟：cordis ctx 替身的 `inject:` 属性，不是会话投递 |
 
@@ -129,4 +130,4 @@ next-step 消息，正在收尾的回合就会被续上；而且收件箱里的�
 | 真实运行复核（验证期间无新回合 / 四票齐后 replace + DO） | [`scripts/real-loop-wake-test.mjs`](../../scripts/real-loop-wake-test.mjs) R1/R2（含 R3 负对照） |
 | 分类完整性（漏一处即红） | [`scripts/delivery-classification-test.mjs`](../../scripts/delivery-classification-test.mjs) |
 
-状态 UI 的 `ctx.inject([服务名], …)` 是 Cordis 依赖装配；`ctx.slots.inject` 是 UI 槽装配，均不投递会话。新增 `src/status-service.ts`、`src/status-contract.ts`、`src/typert.ts`、`src/client/status-source.ts`、`src/client/status.tsx`、`src/client/viewer.tsx`、`src/client/phase.ts`（查看器的阶段投影，纯函数）、`src/client/selection.ts`（打开时看哪个资产的纯函数）、`src/unfinished.ts`（未完成项归一化）、`src/paths.ts`（项目根 / 用户根解析）、`src/owner.ts`（属主心跳，纯状态函数）的投递计数均为零。现有 30 个指令/播报调用点由 S3 钉住。
+状态 UI 的 `ctx.inject([服务名], …)` 是 Cordis 依赖装配；`ctx.slots.inject` 是 UI 槽装配，均不投递会话。新增 `src/status-service.ts`、`src/status-contract.ts`、`src/typert.ts`、`src/client/status-source.ts`、`src/client/status.tsx`、`src/client/activity.ts`（工作流活动的纯阶段映射与引用稳定快照）、`src/client/activity-view.tsx`（只读展开详情与行尾查看器快捷入口，纯展示与右侧栏导航）、`src/client/connection.ts`（连接状态判据与文案，纯函数）、`src/client/viewer.tsx`、`src/client/viewer-contract.ts`（查看器稳定标识常量）、`src/client/phase.ts`（查看器的阶段投影，纯函数）、`src/client/selection.ts`（打开时看哪个资产的纯函数）、`src/unfinished.ts`（未完成项归一化）、`src/paths.ts`（项目根 / 用户根解析）、`src/owner.ts`（属主心跳，纯状态函数）、`src/verifier-tools.ts`（验证者只读工具白名单收口，只读生命周期事件与工具服务）的投递计数均为零。现有 30 个指令/播报调用点由 S3 钉住。

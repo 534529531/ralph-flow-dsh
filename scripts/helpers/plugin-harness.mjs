@@ -13,7 +13,19 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { Context } from "@deepseek-ai/cordis";
-import { Session, SESSION_FORMAT_VERSION } from "@deepseek-ai/dsh-session";
+import { buildSessionHeader, checkSessionLog } from "@deepseek-ai/dsh-session";
+import { Session } from "@deepseek-ai/dsh-session-store";
+import { ArraySessionData } from "@deepseek-ai/dsh-session-data";
+
+/** Construct a real 0.3 Session over in-memory data, with the host's create-mode validation. */
+export function createTestSession(sid, ws) {
+  const header = buildSessionHeader(sid, { cwd: ws });
+  const data = new ArraySessionData(checkSessionLog(sid, header, [], 0, "create"), {
+    getState: () => undefined,
+    getStates: () => ({ states: {}, asOfSeq: 0 }),
+  });
+  return Session.fromData(data, { mode: "create" });
+}
 
 /**
  * 造一个「会话 + 插件宿主」。
@@ -31,7 +43,7 @@ export function mkEnv(ws, sid, opts = {}) {
   const registered = { tools: [], commands: [], skills: [] };
   const sent = [];
   const agents = new Map();
-  const session = Session.create(sid, [], { version: SESSION_FORMAT_VERSION, id: sid, createdAt: Date.now(), cwd: ws, isSeeded: false }, 0);
+  const session = createTestSession(sid, ws);
   agents.set(sid, { id: sid, session, steer: (m) => sent.push(m), followup: (m) => sent.push(m) });
   captureAppends(session, sent);
 

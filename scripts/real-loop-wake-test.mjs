@@ -26,10 +26,12 @@ import os from "node:os";
 import path from "node:path";
 import { Context } from "@deepseek-ai/cordis";
 import LlmRuntime, { LlmAdapter, createUserMessage } from "@deepseek-ai/dsh-llm";
-import SessionStore from "@deepseek-ai/dsh-session";
+import SessionStore from "@deepseek-ai/dsh-session-store";
+import SessionData from "@deepseek-ai/dsh-session-data-persisted";
 import SessionProjectionRegistry from "@deepseek-ai/dsh-session-projection";
 import SystemPrompt from "@deepseek-ai/dsh-system-prompt";
 import ToolRuntime from "@deepseek-ai/dsh-tools";
+import * as NativeTools from "@deepseek-ai/dsh-tool-registry-native";
 import { AgentRegistry } from "@deepseek-ai/dsh-agent";
 import AgentLoop from "@deepseek-ai/dsh-agent-loop";
 import { RALPHFLOW_SOURCE_KIND } from "../lib/message-source.js";
@@ -118,10 +120,12 @@ async function runScenario(entryUrl, label) {
   ctx.provide("logger", { info() {}, warn() {}, error() {}, debug() {} });
   // 真实 dsh 组件：steer/inject 的语义、回合循环、可见面折叠、工具执行都是宿主原件
   ctx.plugin(LlmRuntime);
+  ctx.plugin(SessionData);
   ctx.plugin(SessionStore);
   ctx.plugin(SessionProjectionRegistry);
   ctx.plugin(SystemPrompt);
   ctx.plugin(ToolRuntime);
+  ctx.plugin(NativeTools);
   // alpha2 的执行器是独立插件（rc.5 内置在 dsh-tools 里）；缺它时回合进不了 step。
   if (ToolExecutorNative) ctx.plugin(ToolExecutorNative);
   ctx.plugin(AgentRegistry);

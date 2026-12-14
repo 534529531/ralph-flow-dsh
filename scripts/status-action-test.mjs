@@ -32,6 +32,8 @@ const VIRTUAL = {
     };
     const useId = () => ":r" + (hookIndex++) + ":";
     const useLayoutEffect = () => {};
+    const useEffect = () => {};
+    const useSyncExternalStore = (_subscribe, getSnapshot) => getSnapshot();
     const childList = (props, children) => children.length ? children
       : props?.children === undefined ? [] : Array.isArray(props.children) ? props.children : [props.children];
     const createElement = (type, props, ...children) => {
@@ -42,7 +44,7 @@ const VIRTUAL = {
     const jsxs = jsx;
     const jsxDEV = jsx;
     globalThis.__rfHooks = { reset };
-    export { Fragment, createElement, jsx, jsxs, jsxDEV, useState, useRef, useId, useLayoutEffect };
+    export { Fragment, createElement, jsx, jsxs, jsxDEV, useState, useRef, useId, useLayoutEffect, useEffect, useSyncExternalStore };
   `,
   primitives: `
     export function StateDot() { return null; }
@@ -58,7 +60,7 @@ const bundle = await build({
     name: "status-action-harness",
     setup(b) {
       b.onResolve({ filter: /^react(\/jsx-(dev-)?runtime)?$/ }, () => ({ path: "react", namespace: "rf" }));
-      b.onResolve({ filter: /^@deepseek-ai\/dsh-client-ui-primitives$/ }, () => ({ path: "primitives", namespace: "rf" }));
+      b.onResolve({ filter: /^@deepseek-ai\/dsh-client-ui-primitives\/client$/ }, () => ({ path: "primitives", namespace: "rf" }));
       b.onResolve({ filter: /\/viewer\.js$/ }, () => ({ path: "viewer", namespace: "rf" }));
       b.onLoad({ filter: /.*/, namespace: "rf" }, (args) => ({ contents: VIRTUAL[args.path], loader: "js" }));
     },
@@ -143,6 +145,15 @@ check("暂停未到上限时只说已暂停", () => {
   const text = textOf(render(statusOf({ stage: "paused", failures: 1, maxFailures: 3 })));
   assert.match(text, /已暂停/);
   assert.doesNotMatch(text, /返工已到上限/);
+});
+check("提示条不引入启动、取消或放行按钮", () => {
+  for (const stage of ["gate", "paused"]) {
+    assert.equal([...elements(render(statusOf({ stage })))].filter((element) => element.type === "button").length, 0);
+  }
+});
+check("提示条不重复给出继续指引", () => {
+  const text = textOf(render(statusOf({ stage: "gate" })));
+  assert.equal(text.split("/ralphflow-continue").length - 1, 1, text);
 });
 
 console.log(`\n${passed} passed, ${failed} failed`);

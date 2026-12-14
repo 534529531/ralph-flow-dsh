@@ -14,7 +14,14 @@ declare module "@deepseek-ai/dsh-client-ui-chat/client" {
   }
 }
 
-/** The human transcript follows append origins, independently of model-surface replacements. */
+/**
+ * The human transcript follows append origins, independently of model-surface replacements.
+ * `exclusive: true` claims the notice on the Chat target: dsh 0.3 renders every append
+ * `user/message` as a context row (`input-message`), so without the claim each notice would
+ * appear twice — once here and once as the host's native context line. The claim only applies
+ * to `form: "notice"` append messages; other ralphflow append directives keep matching nothing
+ * here and fall through to the host default presentation.
+ */
 export const noticeDefinition: ConversationNodeDefinition<RalphflowNotice> = {
   kind: RALPHFLOW_NOTICE_KIND,
   target: "chat",
@@ -23,7 +30,7 @@ export const noticeDefinition: ConversationNodeDefinition<RalphflowNotice> = {
     const source = event.data.source;
     if (source.kind !== RALPHFLOW_SOURCE_KIND || source.form !== "notice"
       || typeof source.summary !== "string" || !source.summary.trim()) return null;
-    return { id: String(event.seq), role: "start" };
+    return { id: String(event.seq), role: "start", exclusive: true };
   },
   start(_context, { event }) {
     if (event.type !== "user/message" || event.data.source.kind !== RALPHFLOW_SOURCE_KIND

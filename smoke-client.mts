@@ -88,7 +88,7 @@ mod.apply(ctx);
 const checks = [
   ["事件定义注册", registered.includes("event:ralphflow-run")],
   ["chat.node 插槽", injected.some((i) => i.slot === "conversation.chat.node" && i.key === "ralphflow-run")],
-  ["header.actions 插槽", injected.some((i) => i.slot === "conversation.session.header.actions")],
+  ["不注册 header.actions 插槽", !injected.some((i) => i.slot === "conversation.session.header.actions")],
   ["locale 注册", localized.includes("ralphflow")],
 ];
 for (const [label, ok] of checks) {

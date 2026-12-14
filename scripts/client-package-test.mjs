@@ -31,21 +31,32 @@ try {
     const ctx = new Context();
     ctx.provide("logger", { warn() {} });
     ctx.provide("loader", { entries: () => [{
-      options: { name: path.join(packageDir, "lib/index.js") }, fiber: {},
+      options: { name: path.join(packageDir, "lib/index.js") },
+      fiber: { uid: 1, entry: undefined, parent: {}, ctx: { fiber: { uid: null, entry: undefined, parent: {} } } },
       parent: { tree: { ctx: { baseUrl: pathToFileURL(root + "/").href } } },
     }] });
     return new ClientModuleRegistry(ctx).graph();
   }
   // Exercise the host's real compatibility gate, not a hand-written semver check.
-  for (const version of ["0.2.0-rc.2", "0.2.1-alpha.1", "0.2.1-alpha.2"]) {
-    assert.equal(evaluatePluginCompatibility(pkg, {}, version), undefined, `host admission: ${version}`);
+  const HOST_VERSION = "0.3.0-rc.1";
+  assert.equal(evaluatePluginCompatibility(pkg, {}, HOST_VERSION), undefined, `host admission: ${HOST_VERSION}`);
+  for (const version of ["0.2.1-rc.5", "0.2.2-rc.5", "0.3.0-alpha.1"]) {
+    const rejected = evaluatePluginCompatibility(pkg, {}, version);
+    assert(rejected, `legacy host must be rejected: ${version}`);
+    assert.equal(rejected.requirements["engines.dsh"], `^${HOST_VERSION}`, `minimum-version reason: ${version}`);
   }
-  assert(evaluatePluginCompatibility(pkg, {}, "0.1.7-rc.2"), "older hosts remain unsupported");
-  const alphaOnly = structuredClone(pkg);
-  for (const name of Object.keys(alphaOnly.peerDependencies)) if (name.startsWith("@deepseek-ai/dsh-")) {
-    alphaOnly.peerDependencies[name] = "^0.2.1-alpha.1";
+  // Peer ranges remain the fallback only when a manifest omits engines.dsh; engines.dsh alone decides.
+  const peersOnly = structuredClone(pkg);
+  delete peersOnly.engines;
+  for (const name of Object.keys(peersOnly.peerDependencies)) if (name.startsWith("@deepseek-ai/dsh-")) {
+    peersOnly.peerDependencies[name] = "0.2.1-rc.5";
   }
-  assert(evaluatePluginCompatibility(alphaOnly, {}, "0.2.0-rc.2"), "negative: original alpha-only manifest rejects npm latest");
+  assert(evaluatePluginCompatibility(peersOnly, {}, HOST_VERSION), "negative: a 0.2-only peer manifest rejects the 0.3 host");
+  // The client module graph may only import the UI primitives' client subpath; the root is a host stub.
+  assert(JSON.stringify(pkg.dsh.client.external) === JSON.stringify(["react", "@deepseek-ai/dsh-api-gateway/client", "@deepseek-ai/dsh-client-ui-primitives/client"]), JSON.stringify(pkg.dsh.client.external));
+  const clientBundle = fs.readFileSync(path.join(packageDir, "lib/client.js"), "utf8");
+  assert(clientBundle.includes("@deepseek-ai/dsh-client-ui-primitives/client"), "client bundle imports the primitives client subpath");
+  assert(!/["']@deepseek-ai\/dsh-client-ui-primitives["']/.test(clientBundle), "client bundle has no root primitives import");
   // These remain host-version constraints, but must not install a second host via npm peers.
   for (const name of Object.keys(pkg.peerDependencies)) assert.equal(pkg.peerDependenciesMeta[name].optional, true);
   const composed = compose(pkg);
@@ -63,5 +74,5 @@ try {
     mutation(bad);
     assert.throws(() => compose(bad), /client-modules/);
   }
-  console.log("13 passed, 0 failed — npm pack, native runtime admission, alpha-only negative, 6 negative declarations");
+  console.log("15 passed, 0 failed — npm pack, 0.3 runtime admission, 0.2 rejection with minimum, peer fallback negative, 6 negative declarations");
 } finally { fs.rmSync(root, { recursive: true, force: true }); }

@@ -25,12 +25,12 @@ import path from "node:path";
 import yaml from "js-yaml";
 import { pathToFileURL } from "node:url";
 import { Context } from "@deepseek-ai/cordis";
-import { Session, SESSION_FORMAT_VERSION } from "@deepseek-ai/dsh-session";
 import SkillRegistry, { isModelInvocable, isUserInvocable, isSkillName } from "@deepseek-ai/dsh-skill";
 import CommandRuntime from "@deepseek-ai/dsh-commands";
 import SessionProjectionRegistry from "@deepseek-ai/dsh-session-projection";
 import SessionTitleService from "@deepseek-ai/dsh-session-title";
-import { mkTmp, cleanupTmp, toolOf, execTool } from "./helpers/plugin-harness.mjs";
+import SessionData from "@deepseek-ai/dsh-session-data-persisted";
+import { mkTmp, cleanupTmp, toolOf, execTool, createTestSession } from "./helpers/plugin-harness.mjs";
 import { REPO, buildPluginCopy, revertStartShortcutToCommand } from "./helpers/reverted-build.mjs";
 
 // HOME 隔离：引擎在创建时解析 os.homedir()（全局工作流目录），测试绝不读写真实 HOME。
@@ -82,7 +82,7 @@ async function mkSurfaceEnv(entryUrl, label) {
   fs.writeFileSync(path.join(wfDir, "my-flow.yaml"), `description: 我的自定义流程\n${wfBody}`);
   fs.writeFileSync(path.join(wfDir, "Bad_Name.yaml"), `description: 名字不合语法\n${wfBody}`);
 
-  const mkSession = (id) => Session.create(id, [], { version: SESSION_FORMAT_VERSION, id, createdAt: Date.now(), cwd: ws, isSeeded: false }, 0);
+  const mkSession = (id) => createTestSession(id, ws);
   const sid = `skills-${label}-${RUN}`;
   const session = mkSession(sid);
   const agent = { id: sid, session, steer: () => {}, followup: () => {} };
@@ -105,6 +105,7 @@ ctx.provide("agents", { get: (id) => (id === sid ? agent : undefined) });
 
   // 真服务：技能面 / 命令面 / 标题面。SessionTitleService 声明了 inject（sessions + sessionProjections），
   // 所以 sessions 必须先 provide（上面已做），sessionProjections 由 registry 自己装上。
+  ctx.plugin(SessionData);
   ctx.plugin(SkillRegistry);
   ctx.plugin(CommandRuntime);
   ctx.plugin(SessionProjectionRegistry);

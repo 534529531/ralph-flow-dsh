@@ -5,10 +5,10 @@
  *  - 委派只从引擎发出（主会话没有任何路径影响这里的 prompt 构造或判定解析）。
  *  - 验证者是全新独立会话：只见任务 + 检查依据 +（可读的工作区），
  *    永远看不到主会话对话历史，也**看不到执行者的交卷摘要**（T1 硬规则）。
- *  - 验证者身份是 Ralphflow 的**内部定义**（`VERIFIER_PERSONA`，单一来源）：在 dsh
- *    0.2.1-rc.2+ 经 Agent Preset 的 persona 行与插件行传入；0.2.0/0.2.1-alpha 经
- *    子代理请求的 `persona` / `toolFilter` 传入。后端**按能力**选择（全新上下文），
- *    工作流没有任何入口影响它。
+ *  - 验证者身份是 Ralphflow 的**内部定义**（`VERIFIER_PERSONA`，单一来源）：经
+ *    Agent Preset 的 persona 行与插件行传入。后端必须同时声明
+ *    `inheritsParentContext === false` 与 `capabilities.agentPreset === true`；
+ *    不满足就 fail-closed，工作流没有任何入口影响它。
  *  - 判定 fail-closed：结构化输出优先，文本标签兜底，两者都解析不出 → infra（不计失败）。
  *  - 只有读工具（含 bash 供取证跑测试）；bash 内的间接写是与其它版本对齐的有意接受的弱点。
  */
@@ -23,14 +23,14 @@ export const VERIFIER_PRESET_ID = "ralphflow-verifier";
 /**
  * 验证者角色说明 —— Ralphflow 的**内部定义，单一来源**。
  *
- * 它不再是被拼进任务消息正文的「system prompt」：0.2.1-rc.2+ 经 `ralphflow-verifier`
- * Agent Preset 的 persona 行（`@deepseek-ai/dsh-persona`）传入；旧版宿主经子代理请求的
- * `persona` 参数传入。两条通道都落在子代理 scope 的 `deployment:persona-prefix` 系统提示段。
+ * 它不再是被拼进任务消息正文的「system prompt」：经 `ralphflow-verifier`
+ * Agent Preset 的 persona 行（`@deepseek-ai/dsh-persona`）传入，落在子代理 scope 的
+ * `deployment:persona-prefix` 系统提示段。
  *
  * **切分线**：persona 只承载「你是谁、你的纪律」（独立性、只读取证、不采信自述）；本次任务的
  * 事实与**按 `wantStructured` 分支的判定提交方式**（`structured_output` 工具 /
  * `<promise-check>` 文本标记）由 `buildCheckPrompt` 承载 —— 后者是逐请求状态，
- * 搬进 persona 会让降级路径失效。
+ * 搬进 persona 会让该分支失效。
  */
 export const VERIFIER_PERSONA = `你是独立验证者：按本次检查依据取证后判定，产出供执行者修复、供用户复核的结论。
 
@@ -58,7 +58,7 @@ export interface VerifyDeps {
 /** 插件配置键：验证者使用哪个 `ctx.subagents` provider。 */
 export const VERIFIER_PROVIDER_CONFIG_KEY = "verifierProvider";
 
-/** 默认验证者后端：dsh 0.2.2 的 `spawn`（全新上下文 + Agent Preset）。 */
+/** 默认验证者后端：dsh 0.3 的 `spawn`（全新上下文 + Agent Preset）。 */
 export const DEFAULT_VERIFIER_PROVIDER = "spawn";
 
 /**
@@ -69,12 +69,8 @@ const PROVIDER_WAIT_MS = 1_000;
 
 interface ProviderCapabilities {
   outputSchema?: boolean;
-  /** 0.2.1-rc.2+：子代理能否挂独立 Agent Preset（persona + 只读工具面的唯一通道）。 */
+  /** 子代理能否挂独立 Agent Preset（persona + 只读工具面的唯一通道）。 */
   agentPreset?: boolean;
-  /** 旧版 0.2.0/0.2.1-alpha 的 persona 通道（仅用于向后兼容）。 */
-  persona?: boolean;
-  /** 旧版 0.2.0/0.2.1-alpha 的 toolFilter 通道（仅用于向后兼容）。 */
-  toolFilter?: boolean;
   agentOptions?: boolean;
   depthLimit?: boolean;
 }
@@ -87,10 +83,8 @@ interface ProviderInfo {
 
 interface SubagentsFace {
   getProvider(n: string): ProviderInfo | undefined;
-  /** 0.2.1-rc.2+ 的启动入口。 */
+  /** dsh 0.3 的唯一启动入口。 */
   startActivation?(spec: unknown): Promise<unknown>;
-  /** 旧版启动入口（0.2.0 / 0.2.1-alpha）。 */
-  start?(n: string, r: unknown): Promise<unknown>;
 }
 
 function subagents(ctx: Context): SubagentsFace {
@@ -99,23 +93,20 @@ function subagents(ctx: Context): SubagentsFace {
 
 export interface BackendSelection {
   name?: string;
-  /** preset = 0.2.1-rc.2+；legacy = 旧版 persona/toolFilter 通道。 */
-  mode?: "preset" | "legacy";
   reason?: string;
 }
 
 /**
  * 选择独立验证者后端 —— **按配置名解析，按能力校验**。
  *
- * - provider 名来自插件配置（`verifierProvider`，默认 `spawn`）。dsh 0.2.2-rc.3 的
+ * - provider 名来自插件配置（`verifierProvider`，默认 `spawn`）。dsh 0.3 的
  *   `SubagentRuntime` 已删除 `list()`：宿主自己的委派插件也按配置名 + `getProvider()`
  *   解析，不认识的名字等 `subagent/provider-added`（有上限）。
  * - 只接受 `inheritsParentContext === false` 的 provider（全新上下文）。**绝不**回退到
  *   `true` 的 provider：`fork` 会继承主会话历史，T1 会静默失效。未声明该字段的 provider
  *   同样不选（无法证明是全新上下文 → fail-closed）。
- * - 优先 `capabilities.agentPreset === true`（0.2.1-rc.2+：persona 与只读工具面
- *   只能经 Agent Preset 声明）；为兼容仍声明 `persona && toolFilter` 的旧版后端，
- *   在缺少 preset 能力时使用 legacy 通道。两者都没有 → fail-closed。
+ * - 只接受 `capabilities.agentPreset === true`（Agent Preset 是验证者身份与只读工具面的
+ *   唯一通道）；旧版 `persona` / `toolFilter` 通道随宿主移除，不再作为回退。
  * - 没有可用后端时返回 `reason`，由调用方转成 infra 判定 —— 绝不生成通过判定。
  *
  * @param ctx - 插件上下文（`ctx.subagents` + 事件面）。
@@ -132,13 +123,13 @@ export async function selectBackend(
   try { svc = subagents(ctx); } catch { svc = undefined; }
   if (!svc || typeof svc.getProvider !== "function") {
     return {
-      reason: `本部署没有可用的全新上下文委派后端：读取 \`ctx.subagents\` 服务失败。请在 ralphflow 配置的 \`${VERIFIER_PROVIDER_CONFIG_KEY}\` 键中填写已注册的 provider 名（当前期望 \`${name}\`）；服务不可用时无法读取 \`inheritsParentContext\`、\`capabilities.agentPreset\` 与旧版 \`capabilities.persona\`/\`toolFilter\`。`,
+      reason: `本部署没有可用的全新上下文委派后端：读取 \`ctx.subagents\` 服务失败。请在 ralphflow 配置的 \`${VERIFIER_PROVIDER_CONFIG_KEY}\` 键中填写已注册的 provider 名（当前期望 \`${name}\`）；服务不可用时无法读取 \`inheritsParentContext\` 与 \`capabilities.agentPreset\`。`,
     };
   }
   const provider = await waitForProvider(ctx, svc, name, waitMs);
   if (!provider) {
     return {
-      reason: `本部署没有可用的全新上下文委派后端：等待 provider \`${name}\` 注册超时（\`subagent/provider-added\`，${waitMs}ms）。请检查部署是否加载了该后端；若后端使用其它名字，在 ralphflow 配置的 \`${VERIFIER_PROVIDER_CONFIG_KEY}\` 键中填写该名字。当前 provider 未注册，无法读取 \`inheritsParentContext\`、\`capabilities.agentPreset\` 与旧版 \`capabilities.persona\`/\`toolFilter\`，因此无法确认「全新上下文 + 可委派身份」能力。`,
+      reason: `本部署没有可用的全新上下文委派后端：等待 provider \`${name}\` 注册超时（\`subagent/provider-added\`，${waitMs}ms）。请检查部署是否加载了该后端；若后端使用其它名字，在 ralphflow 配置的 \`${VERIFIER_PROVIDER_CONFIG_KEY}\` 键中填写该名字。当前 provider 未注册，无法读取 \`inheritsParentContext\` 与 \`capabilities.agentPreset\`，因此无法确认「全新上下文 + Agent Preset」能力。`,
     };
   }
   if (provider.inheritsParentContext !== false) {
@@ -146,11 +137,9 @@ export async function selectBackend(
       reason: `本部署没有全新上下文的委派后端：\`${name}\` 声明 \`inheritsParentContext: ${String(provider.inheritsParentContext)}\`，验证者会继承执行者会话历史，无法保证 T1 隔离。请在 ralphflow 配置的 \`${VERIFIER_PROVIDER_CONFIG_KEY}\` 键中改指声明 \`inheritsParentContext === false\` 的 provider；当前缺少：全新上下文（\`inheritsParentContext === false\`）。`,
     };
   }
-  const caps = provider.capabilities;
-  if (caps?.agentPreset === true) return { name, mode: "preset" };
-  if (caps?.persona === true && caps?.toolFilter === true) return { name, mode: "legacy" };
+  if (provider.capabilities?.agentPreset === true) return { name };
   return {
-    reason: `本部署没有可用的全新上下文委派后端：\`${name}\` 是全新上下文，但缺少身份通道 —— \`capabilities.agentPreset === true\`（dsh 0.2.1-rc.2+）与旧版 \`capabilities.persona === true\` + \`capabilities.toolFilter === true\` 均不成立。请在 ralphflow 配置的 \`${VERIFIER_PROVIDER_CONFIG_KEY}\` 键中改指支持其一的 provider；当前缺少：\`capabilities.agentPreset\`，或旧版 \`capabilities.persona\` + \`capabilities.toolFilter\`。`,
+    reason: `本部署没有可用的全新上下文委派后端：\`${name}\` 是全新上下文，但缺少 Agent Preset 能力（\`capabilities.agentPreset === true\`）。验证者身份与只读工具面只经 Agent Preset 声明。请在 ralphflow 配置的 \`${VERIFIER_PROVIDER_CONFIG_KEY}\` 键中改指声明该能力的 provider。`,
   };
 }
 
@@ -199,21 +188,6 @@ function waitForProvider(
     const raced = readProvider(svc, name);
     if (raced) settle(raced);
   });
-}
-
-/** persona/toolFilter 通道（0.2.0/0.2.1-alpha）的只读工具白名单。 */
-const VERIFIER_TOOL_ALLOW = ["read", "grep", "glob", "bash", "read_image"] as const;
-
-function resolveToolAllow(ctx: Context): string[] {
-  try {
-    // 宿主 0.2.3 的 ToolsService 类型不再声明 `schemas`，但运行期仍可直接调用；
-    // 走 `unknown` 转一手，保持运行期行为与旧版本一致（缺失时由下面的 catch 兜底）。
-    const schemas = (ctx.tools as unknown as { schemas(scope?: unknown): { name: string }[] }).schemas();
-    const names = new Set(schemas.map((s) => s.name));
-    return VERIFIER_TOOL_ALLOW.filter((n) => names.has(n));
-  } catch {
-    return [...VERIFIER_TOOL_ALLOW];
-  }
 }
 
 function supportsOutputSchema(ctx: Context, name: string): boolean {
@@ -446,6 +420,48 @@ async function startWaitingForSlot<T>(signal: AbortSignal | undefined, start: ()
   }
 }
 
+/** `SubagentActivation` 的最小生命周期面：`result` 等判定，`dispose()` 承担发布后取消。 */
+interface ActivationHandle {
+  childId?: unknown;
+  result?: Promise<unknown>;
+  dispose?: () => unknown;
+}
+
+/**
+ * 把已发布验证子会话的取消权接回调用方。
+ *
+ * dsh 0.3 起 `signal` 只覆盖**发布前**：`startActivation` 返回句柄后，取消必须由调用方
+ * 显式调用 `dispose()`。这里在句柄返回的同一同步块里做两件事：
+ *  1. 信号已中止（取消发生在启动调用尚未返回的窗口期）→ 立刻销毁句柄，不残留孤儿；
+ *  2. 否则挂中止监听，之后取消时调用 `dispose()`。
+ *
+ * 返回的清理函数由调用方在 `finally` 中无条件调用：正常完成、委派抛错与取消三条路径
+ * 都不会留下监听。`dispose()` 的拒绝只吞掉 —— 取消是尽力而为，不能反过来弄丢判定。
+ */
+function watchActivationCancellation(signal: AbortSignal | undefined, activation: ActivationHandle | undefined): () => void {
+  if (!signal || !activation) return () => {};
+  const dispose = (): void => {
+    try {
+      void Promise.resolve(activation.dispose?.()).catch(() => {});
+    } catch {}
+  };
+  if (signal.aborted) {
+    dispose();
+    return () => {};
+  }
+  // 先摘监听再 dispose：即使 dispose 同步抛错，也不会把已触发的监听留在信号上。
+  const onAbort = (): void => {
+    try { signal.removeEventListener("abort", onAbort); } catch {}
+    dispose();
+  };
+  try {
+    signal.addEventListener("abort", onAbort, { once: true });
+  } catch {
+    return () => {};
+  }
+  return () => { try { signal.removeEventListener("abort", onAbort); } catch {} };
+}
+
 export async function runVerifier(deps: VerifyDeps, req: VerifyRequest): Promise<Verdict> {
   const ctx = deps.ctx;
   // 后端选择属于 Ralphflow 内部：按配置名解析、按能力校验，工作流没有任何入口影响它（公开契约已无 agent）。
@@ -461,8 +477,8 @@ export async function runVerifier(deps: VerifyDeps, req: VerifyRequest): Promise
     };
   }
   const name = backend.name;
-  // 0.2.1-rc.2+：验证者的 persona/只读工具面在 preset 里；没注册成功就不发委派（fail-closed）。
-  if (backend.mode === "preset" && deps.ensurePreset) {
+  // 验证者的 persona 与只读工具面都在 preset 里；没注册成功就不发委派（fail-closed）。
+  if (deps.ensurePreset) {
     let ready = false;
     try { ready = await deps.ensurePreset(); } catch { ready = false; }
     if (!ready) {
@@ -493,7 +509,8 @@ export async function runVerifier(deps: VerifyDeps, req: VerifyRequest): Promise
   // 跟随宿主不设总时长上界的取舍：宿主迭代时（更完善的取消/看门狗）ralphflow 自动受益；
   // 自造超时反而会与宿主契约脱节（见 docs/v2/hardening-brief.md 要求 1）。
 
-  let run: any;
+  let run: ActivationHandle | undefined;
+  let unwatch = (): void => {};
   let unsubscribe = (): void => {};
   try {
     // §3.2 可复盘证据之一：**发给验证者的提示词原文**（不截断）。
@@ -516,7 +533,7 @@ export async function runVerifier(deps: VerifyDeps, req: VerifyRequest): Promise
       ? `Ralph Check: ${req.step.id} [${req.voter.index}/${req.voter.count}] ${req.userTask.slice(0, 50)}`
       : `Ralph Check: ${req.step.id} ${req.userTask.slice(0, 50)}`;
     // 任务消息正文只保留本次任务、检查依据、产出位置等**事实**；
-    // 通用验证者角色说明走 persona（新宿主经 preset 行，旧宿主经 persona 参数，唯一一份）。
+    // 通用验证者角色说明走 persona，只由 preset 行声明（唯一一份）。
     const prompt = [{ type: "text", text: promptText }];
     let parent: unknown;
     if (req.ownerSession) {
@@ -532,71 +549,54 @@ export async function runVerifier(deps: VerifyDeps, req: VerifyRequest): Promise
       : undefined;
     const svc = subagents(ctx);
 
-    if (backend.mode === "preset") {
-      // 0.2.1-rc.2+：persona 与只读工具面都声明在 `ralphflow-verifier` preset 里，
-      // 这里只选 preset；persona 与只读工具面由 preset 声明。
-      const activation = svc.startActivation;
-      if (typeof activation !== "function") {
-        throw new Error("当前 dsh 声明了 agentPreset 能力，但 subagents 服务没有 startActivation 入口（版本不匹配）。");
-      }
-      // 必须绑定：这是服务方法，内部用 this（expectProvider 等）；解构后裸调用会丢 this。
-      const startActivation = activation.bind(svc);
-      // ── 两个**已发布**宿主版本的 SubagentActivationSpec 形状并存 ─────────────────
-      // dsh 0.2.1-rc.5：{ provider, label, request: { parent, prompt, … }, signal, delivery }
-      // dsh 0.2.2-rc.3：{ provider, label, parent, prompt, … , signal, delivery }（request 被拍平）
-      // 两版都只读自己认识的键：rc.5 的 startActivation 只读 spec.request，rc.3 只读顶层；
-      // 另一形状的多余键不会被校验或拒绝（已对照两版宿主源码核实）。所以同一份
-      // activationRequest 同时放到顶层与 request：rc.3 读顶层、rc.5 读 request。
-      //
-      // 这是**两个已发布宿主版本的载荷并存**，不是面向未知版本的通用兜底。新增请求字段时
-      // 只改 activationRequest 一处（两处自动一致），不要加版本嗅探或按字段分别分支。
-      const activationRequest = {
-        ...(parent === undefined ? {} : { parent }),
-        prompt,
-        agentPreset: VERIFIER_PRESET_ID,
-        ...(outputSchema === undefined ? {} : { outputSchema }),
-        ...(Object.keys(agentOptions).length === 0 ? {} : { agentOptions }),
-      };
-      const spec = {
-        provider: name,
-        label,
-        ...activationRequest,
-        request: activationRequest,
-        signal: req.signal,
-        // 结果只回给引擎（调用方），不注入主会话：T1 的「执行者看不到验证者」不依赖宿主投递。
-        delivery: "caller",
-      };
-      const started = await startWaitingForSlot(req.signal, () => startActivation(spec)) as {
-        childId?: unknown;
-        result?: Promise<{ structured?: unknown; output?: unknown; stopReason?: string }>;
-      };
-      run = started;
-    } else {
-      // 旧版 0.2.0 / 0.2.1-alpha：persona + toolFilter 逐请求传入。
-      const startMethod = svc.start;
-      if (typeof startMethod !== "function") {
-        throw new Error("当前 dsh 的 subagents 服务没有 start 入口（版本不匹配）。");
-      }
-      const start = startMethod.bind(svc);
-      const startReq: Record<string, unknown> = {
-        label,
-        prompt,
-        signal: req.signal,
-        persona: VERIFIER_PERSONA,
-        toolFilter: { allow: resolveToolAllow(ctx) },
-      };
-      if (parent !== undefined) startReq.parent = parent;
-      if (outputSchema !== undefined) startReq.outputSchema = outputSchema;
-      if (Object.keys(agentOptions).length > 0) startReq.agentOptions = agentOptions;
-      run = await startWaitingForSlot(req.signal, () => start(name, startReq));
+    // dsh 0.3：persona 与只读工具面都声明在 `ralphflow-verifier` preset 里，
+    // 这里只选 preset；Agent Preset 也是验证者身份的唯一通道。
+    const activation = svc.startActivation;
+    if (typeof activation !== "function") {
+      throw new Error("当前 dsh 的 subagents 服务没有 startActivation 入口（版本不匹配），无法委派独立验证者。");
     }
+    // 必须绑定：这是服务方法，内部用 this（expectProvider 等）；解构后裸调用会丢 this。
+    const startActivation = activation.bind(svc);
+    // dsh 0.3（>=0.3.0-rc.1）的 SubagentActivationSpec 是拍平形状：
+    // { provider, label, parent, prompt, … , signal, delivery }。本包只支持 0.3 宿主，
+    // 不再为 0.2.x 维护 request 嵌套镜像；新增请求字段只改这一处。
+    const activationRequest = {
+      ...(parent === undefined ? {} : { parent }),
+      prompt,
+      agentPreset: VERIFIER_PRESET_ID,
+      ...(outputSchema === undefined ? {} : { outputSchema }),
+      ...(Object.keys(agentOptions).length === 0 ? {} : { agentOptions }),
+    };
+    const spec = {
+      provider: name,
+      label,
+      ...activationRequest,
+      signal: req.signal,
+      // 结果只回给引擎（调用方），不注入主会话：T1 的「执行者看不到验证者」不依赖宿主投递。
+      delivery: "caller",
+    };
+    run = await startWaitingForSlot(req.signal, () => startActivation(spec)) as ActivationHandle;
+    // 发布后立刻接上取消权：信号已中止（启动窗口期取消）时这里会马上 dispose；
+    // 否则挂监听，取消时 dispose。监听在 finally 无条件移除。
+    unwatch = watchActivationCancellation(req.signal, run);
     // 拿到子会话标识之后、等待判定之前订阅；正常完成、抛错、取消都会在 finally 注销。
     let verifierChildId: string | undefined;
     try { verifierChildId = childIdOf(run); } catch {}
     if (verifierChildId) unsubscribe = subscribeVerifierProgress(ctx, req, verifierChildId);
+    if (!run.result) throw new Error("验证者启动句柄缺少 result，无法等待判定。");
     // 原生等待：与 dsh-tool-subagent（宿主自己的委派工具）同款 —— 直接 await run.result，
-    // 由宿主决定子代理何时结束。取消仍经 req.signal 传下去（dsh 的取消契约）。
+    // 由宿主决定子代理何时结束。发布后的取消经上面的 dispose() 生效（dsh 0.3 契约）。
     const settled = await run.result;
+    // 取消可能恰在结果落定前触发：信号已中止时一律按基础设施故障收口，绝不生成通过判定。
+    if (req.signal.aborted) {
+      return {
+        check_index: req.checkIndex,
+        status: "infra",
+        reason: "验证已中止（用户取消或实例结束），验证者未返回判定。",
+        step_id: req.step.id,
+        ts: new Date().toISOString(),
+      };
+    }
     // §3.2 可复盘证据之二：**验证者返回的原始输出**（解析前的原文 + stopReason + 结构化结果）。
     // 判定原文（reason）由引擎在落账时写进日志；这里额外留下解析的输入，
     // 解析逻辑本身出问题时才复盘得动（解析失败只写日志、不改判定）。
@@ -608,7 +608,7 @@ export async function runVerifier(deps: VerifyDeps, req: VerifyRequest): Promise
       structured: raw.structured ?? null,
       output: typeof raw.output === "string" ? raw.output : extractText(raw.output),
     });
-    return parseVerdict(settled, req.step.id, req.checkIndex);
+    return parseVerdict(settled as { structured?: unknown; output?: unknown; stopReason?: string }, req.step.id, req.checkIndex);
   } catch (e) {
     const aborted = req.signal.aborted;
     return {
@@ -625,6 +625,7 @@ export async function runVerifier(deps: VerifyDeps, req: VerifyRequest): Promise
     };
   } finally {
     // 无条件注销：正常返回、委派抛错、AbortSignal 中止都走这一条。
+    unwatch();
     unsubscribe();
   }
 }

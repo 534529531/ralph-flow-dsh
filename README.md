@@ -83,7 +83,7 @@ CHECK 不是同一个会话再问一遍"你做完了吗"。它是一个**全新�
 
 ### 安装
 
-前置：已安装 **dsh** 与 **pnpm**（`dsh plugin` 是 pnpm 的转发器）。已验证 npm 默认频道 `dsh@0.2.1-rc.2`（`cordis@4.0.5`）；同一条兼容路径也保留对 `dsh@0.2.0-rc.2` 的支持。宿主包由 dsh 提供，插件不会通过 peer 自动安装另一套宿主。
+前置：**dsh >= 0.3.0-rc.1**、Node.js `^24.22.3 || >=26.13.1` 与 **pnpm**（`dsh plugin` 是 pnpm 的转发器）。包清单的 `engines.dsh: ^0.3.0-rc.1` 是硬门禁：`0.2.x` 会在安装/启用阶段被宿主兼容性门禁明确拒绝，而不是装上后运行期出隐蔽故障。本包只跟最新 dsh 线，不保留旧版分支或降级入口。宿主包由 dsh 提供，插件不会通过 peer 自动安装另一套宿主。
 
 ```bash
 dsh plugin --profile web add ralphflow-dsh
@@ -112,7 +112,7 @@ dsh plugin --profile web add ralphflow-dsh
 
 **项目根**与 dsh 原生 Skill 同一条规则：从会话的当前目录（`/cd` 之后按新目录）向上最近的含 `.git` 的祖先目录；没有 `.git` 就用该目录本身。同一仓库的任意子目录会话共享同一套资产、实例、报告与产出。用户级资产在 `$DSH_HOME/ralph-flow/`（`DSH_HOME` 支持 `~`，空值视为未设置，缺省 `~/.dsh`）。
 
-> **跑之前确认宿主有委派后端**：验证者需要一个**全新上下文**的子代理后端。dsh 0.2.1-rc.2 起验证者的身份与只读工具面经 `ralphflow-verifier` Agent Preset 提供，因此宿主还需装配 `agentPresets` 服务（标准 **web** 组合已带；headless 或自定义组合需要在 profile 里加 `@deepseek-ai/dsh-agent-preset-registry` 行）；旧版 0.2.0 则使用 persona / toolFilter 通道。缺少这些能力时，验证会以**基础设施故障**暂停（`check_infra`），`/ralphflow-continue` 只会重派、无法让它通过——这时需要先在 dsh 里启用支持该能力的后端。
+> **跑之前确认宿主有委派后端**：验证者需要一个**全新上下文**的子代理后端。dsh 0.3 验证者的身份与只读工具面经 `ralphflow-verifier` Agent Preset 提供，因此宿主还需装配 `agentPresets` 服务（标准 **web** 组合已带；headless 或自定义组合需要在 profile 里加 `@deepseek-ai/dsh-agent-preset-registry` 行）。缺少这些能力时，验证会以**基础设施故障**暂停（`check_infra`），`/ralphflow-continue` 只会重派、无法让它通过——这时需要先在 dsh 里启用支持该能力的后端。
 
 ### 无头运行（嵌入自治工厂）
 

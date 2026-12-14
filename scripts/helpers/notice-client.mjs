@@ -52,7 +52,7 @@ export function loadNoticeClient({ disabled = false } = {}) {
   });
   const plugin = entry.factory((id) => {
     // Status transport is verified by status-source-test and real web, outside this notice-only harness.
-    if (id === "@deepseek-ai/dsh-api-gateway/client" || id === "@deepseek-ai/dsh-client-ui-primitives") return {};
+    if (id === "@deepseek-ai/dsh-api-gateway/client" || id === "@deepseek-ai/dsh-client-ui-primitives/client") return {};
     return require(id);
   });
   const definitions = [], renderers = new Map();

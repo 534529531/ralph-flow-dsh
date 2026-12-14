@@ -27,7 +27,7 @@ import { CREATE_SKILL_RESOURCES } from "../lib/skills.js";
 const AUTHORING_REFERENCE_PATH = `${CREATE_SKILL_RESOURCES}/workflow-authoring.md`;
 
 import { deliveryPorts } from "./helpers/ports.mjs";
-import { captureAppends } from "./helpers/plugin-harness.mjs";
+import { captureAppends, createTestSession } from "./helpers/plugin-harness.mjs";
 // HOME 隔离：全局工作流目录在 ~/.dsh 下，测试绝不读写真实 HOME。
 process.env.HOME = fs.mkdtempSync(path.join(os.tmpdir(), "rf-voting-home-"));
 fs.mkdirSync(path.join(process.env.HOME, ".dsh"), { recursive: true });
@@ -570,14 +570,14 @@ console.log("== N. 插件级端到端：真实链路（工具 → 引擎 → ver
   const sent = [];
   const ctx = new Context();
   const registered = { tools: [], commands: [], skills: [] };
-  const session = Session.create(sid, [], { version: SESSION_FORMAT_VERSION, id: sid, createdAt: Date.now(), cwd: ws, isSeeded: false }, 0);
+  const session = createTestSession(sid, ws);
   ctx.provide("tools", { register: (d) => registered.tools.push(d), schemas: () => [{ name: "read" }, { name: "grep" }, { name: "glob" }, { name: "bash" }] });
   ctx.provide("commands", { register: (d) => { registered.commands.push(d); return () => {}; } });
   ctx.provide("skills", { register: (d) => { registered.skills.push(d); return () => {}; } });
   ctx.provide("subagents", {
     getProvider: () => ({ capabilities: { outputSchema: true, agentPreset: true }, inheritsParentContext: false }),
     startActivation: async (spec) => {
-      starts.push(spec.request);
+      starts.push(spec);
       return { childId: `child-${starts.length}`, result: Promise.resolve({ structured: { passed: true, reason: `第 ${starts.length} 票通过` }, output: [], stopReason: "completed" }) };
     },
   });

@@ -9,10 +9,13 @@
  * 只按**当前** dsh 的这套写法写，不为任何更老的 dsh 留分支 —— dsh 的破坏性改动是常态，
  * 我们的立场是跟着最新版走（作者定案）。
  *
- * Chat 可见性受 kind 过滤控制：非 user 来源先成为 context，普通 context 整行丢弃。
- * `form: "notice"` + summary 只控制已可见 context 的展开，不能绕过过滤。
+ * Chat 呈现沿用 dsh 0.3 宿主默认：非 user 来源的 append 消息不再整行过滤，由宿主默认的
+ * 上下文行或回合触发行呈现。`form: "notice"` + summary 只是人类可读摘要的来源标记。
  * 本包客户端另注册 `ralphflow-notice` 私有节点与渲染器，读取 append 日志并显式定位
- * 会话级；它决定播报在 Chat 可见，reset 的模型面替换不会抹掉这条人类记录。
+ * 会话级；该节点对 `form: "notice"` 的 append 返回 `exclusive: true` 独占 Chat 目标的
+ * 事件生成，因此每条播报恰好一条可见记录，不与宿主 context 行双份。非 notice 的
+ * ralphflow append 指令不做额外拦截，交给宿主默认呈现；reset 的模型面替换不会抹掉
+ * 这条人类记录。
  */
 import type { ContextFormed } from "@deepseek-ai/dsh-llm";
 
