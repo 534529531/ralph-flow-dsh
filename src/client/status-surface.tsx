@@ -168,7 +168,7 @@ export interface StatusDismissRegistration {
   /** Host hook's `open`: listeners exist only while an open popover has a live instance. */
   open: boolean;
   /** Host hook's `portal`: the popover root, so clicks inside it are never outside clicks. */
-  surface: RefObject<HTMLDivElement> | undefined;
+  surface: RefObject<HTMLDivElement | null> | undefined;
 }
 
 /**
@@ -178,7 +178,7 @@ export interface StatusDismissRegistration {
 export function statusDismissRegistration(
   opened: boolean,
   statusId: string | null,
-  surface: RefObject<HTMLDivElement> | undefined,
+  surface: RefObject<HTMLDivElement | null> | undefined,
 ): StatusDismissRegistration {
   return { open: opened && statusId !== null, surface };
 }
@@ -201,7 +201,7 @@ export function useStatusOutsideDismiss(
   root: RefObject<HTMLElement | null>,
   opened: boolean,
   statusId: string | null,
-  surface: RefObject<HTMLDivElement> | undefined,
+  surface: RefObject<HTMLDivElement | null> | undefined,
   setOpened: (open: boolean) => void,
 ): StatusDismissRegistration {
   const dismiss = statusDismissRegistration(opened, statusId, surface);
@@ -255,7 +255,7 @@ export interface StatusSurfaceProps {
   /** Host hook result; absent on old hosts, which keep the inline surface. */
   Portal?: DocumentPortalComponent | null;
   placement?: StatusPlacement | null;
-  rootRef?: RefObject<HTMLDivElement>;
+  rootRef?: RefObject<HTMLDivElement | null>;
   onKeyDown?: (event: KeyboardEvent) => void;
 }
 
@@ -271,9 +271,9 @@ export interface StatusControlViewProps {
   placement?: StatusPlacement | null;
   /** Host-rendered status dot, injected so this module stays importable without host primitives. */
   dot?: ReactNode;
-  rootRef?: RefObject<HTMLDivElement>;
-  triggerRef?: RefObject<HTMLButtonElement>;
-  surfaceRef?: RefObject<HTMLDivElement>;
+  rootRef?: RefObject<HTMLDivElement | null>;
+  triggerRef?: RefObject<HTMLButtonElement | null>;
+  surfaceRef?: RefObject<HTMLDivElement | null>;
   onToggle: () => void;
   onClose: () => void;
 }
@@ -331,7 +331,7 @@ function StatusPopover({ id, status, connection, error, portal, placement, rootR
   error: string | null;
   portal: boolean;
   placement: StatusPlacement | null;
-  rootRef?: RefObject<HTMLDivElement>;
+  rootRef?: RefObject<HTMLDivElement | null>;
 }) {
   const terminal = terminalStages.has(status.stage);
   const returned = status.votes.filter((vote) => vote.status === "passed" || vote.status === "failed" || vote.status === "infra").length;

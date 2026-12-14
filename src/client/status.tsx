@@ -1,5 +1,5 @@
 import { useId, useLayoutEffect, useRef, useState } from "react";
-import { StateDot, useDismissOnOutsidePointer } from "@deepseek-ai/dsh-client-ui-primitives";
+import { StateDot, useDismissOnOutsidePointer } from "@deepseek-ai/dsh-client-ui-primitives/client";
 import type { Context } from "@deepseek-ai/cordis";
 import { registerViewerTab } from "./viewer.js";
 import type {} from "@deepseek-ai/dsh-client-ui-conversation/client";

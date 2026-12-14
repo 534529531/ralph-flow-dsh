@@ -16,7 +16,6 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { Context } from "@deepseek-ai/cordis";
-import { Session, SESSION_FORMAT_VERSION } from "@deepseek-ai/dsh-session";
 import { RALPHFLOW_SOURCE_KIND } from "../lib/message-source.js";
 import {
   createAssistantMessage,
@@ -26,7 +25,7 @@ import {
 } from "@deepseek-ai/dsh-llm";
 import * as plugin from "../lib/index.js";
 import { createEngine, isSubWorkflowCallId } from "../lib/engine.js";
-import { cleanupTmp, mkTmp, textOf, toolOf } from "./helpers/plugin-harness.mjs";
+import { cleanupTmp, mkTmp, textOf, toolOf, createTestSession } from "./helpers/plugin-harness.mjs";
 
 import { deliveryPorts } from "./helpers/ports.mjs";
 process.env.HOME = fs.mkdtempSync(path.join(os.tmpdir(), "rf-rewind-home-"));
@@ -656,7 +655,7 @@ function mkRealEnv(workflows, wfName) {
   const ctx = new Context();
   const registered = { tools: [], commands: [], skills: [] };
   const agents = new Map();
-  const session = Session.create(sid, [], { version: SESSION_FORMAT_VERSION, id: sid, createdAt: Date.now(), cwd: ws, isSeeded: false }, 0);
+  const session = createTestSession(sid, ws);
   let phase = "idle";
   const inbox = [];
   const idleWaiters = [];

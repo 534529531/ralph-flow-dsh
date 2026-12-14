@@ -22,6 +22,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { readPackedPackageInfo } from "./helpers/packed-package-info.mjs";
 import { isSemver } from "./helpers/semver.mjs";
+import { evaluatePluginCompatibility } from "@deepseek-ai/dsh-app-boot";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 /** 发布说明对应的版本（v2.7.0 引入 verifier_progress）；发布说明按它归档。 */
@@ -73,7 +74,9 @@ check("main / types 未变", pkg.main === "lib/index.js" && pkg.types === "lib/i
 const EXPECTED_FILES = ["lib", "workflows", "cordis.patch.yml", "README.md", "skills"];
 check("发布 files 清单收敛为构建产物 + 单一工作流资产", sameJson([...(pkg.files ?? [])].sort(), [...EXPECTED_FILES].sort()), JSON.stringify(pkg.files));
 
-const DSH_PEER_RANGE = "^0.2.0-rc.2 || ^0.2.1-rc.2 || ^0.2.2-alpha.2 || 0.2.2-rc.3";
+/** Current host line this package targets; no legacy 0.x branch is kept. */
+const HOST_VERSION = "0.3.0-rc.1";
+const DSH_PEER_RANGE = HOST_VERSION;
 const EXPECTED_PEERS = [
   "@deepseek-ai/cordis", "@deepseek-ai/dsh-agent", "@deepseek-ai/dsh-llm", "@deepseek-ai/dsh-tools",
   "@deepseek-ai/dsh-subagent", "@deepseek-ai/dsh-session", "@deepseek-ai/dsh-compaction",
@@ -84,8 +87,8 @@ const EXPECTED_PEERS = [
   "@deepseek-ai/dsh-client-ui-primitives", "@deepseek-ai/dsh-client-ui-sidebar-right",
 ];
 check("peer 依赖包集合未变", sameJson(Object.keys(pkg.peerDependencies ?? {}).sort(), [...EXPECTED_PEERS].sort()), JSON.stringify(Object.keys(pkg.peerDependencies ?? {})));
-check("cordis peer 范围未变", pkg.peerDependencies?.["@deepseek-ai/cordis"] === "^4.0.4 || ^4.0.5-alpha.1", pkg.peerDependencies?.["@deepseek-ai/cordis"]);
-check("其余宿主 peer 范围未变", EXPECTED_PEERS.filter((n) => n !== "@deepseek-ai/cordis").every((n) => pkg.peerDependencies?.[n] === DSH_PEER_RANGE));
+check("cordis peer 范围对齐 0.3 宿主线", pkg.peerDependencies?.["@deepseek-ai/cordis"] === "^4.2.0", pkg.peerDependencies?.["@deepseek-ai/cordis"]);
+check(`其余宿主 peer 范围对齐 ${HOST_VERSION}`, EXPECTED_PEERS.filter((n) => n !== "@deepseek-ai/cordis").every((n) => pkg.peerDependencies?.[n] === DSH_PEER_RANGE));
 check("全部 peer 仍标记 optional（不触发自动补装）", Object.values(pkg.peerDependenciesMeta ?? {}).every((m) => m?.optional === true) && Object.keys(pkg.peerDependenciesMeta ?? {}).length === EXPECTED_PEERS.length);
 
 const EXPECTED_INJECT = [
@@ -93,7 +96,24 @@ const EXPECTED_INJECT = [
   "@deepseek-ai/dsh-client-ui-renderer", "@deepseek-ai/dsh-api-gateway",
   "@deepseek-ai/dsh-client-ui-primitives", "@deepseek-ai/dsh-client-ui-sidebar-right",
 ];
-check("dsh 客户端插件装配面未变", sameJson(pkg.dsh?.client?.inject, EXPECTED_INJECT) && sameJson(pkg.dsh?.client?.external, ["react", "@deepseek-ai/dsh-api-gateway/client", "@deepseek-ai/dsh-client-ui-primitives"]) && pkg.dsh?.client?.platform === "web");
+check("dsh 客户端插件装配面保持注入集合，external 只走 UI 原语 ./client 子路径",
+  sameJson(pkg.dsh?.client?.inject, EXPECTED_INJECT)
+  && sameJson(pkg.dsh?.client?.external, ["react", "@deepseek-ai/dsh-api-gateway/client", "@deepseek-ai/dsh-client-ui-primitives/client"])
+  && pkg.dsh?.client?.platform === "web",
+  JSON.stringify(pkg.dsh?.client));
+
+// 0.3 宿主准入：engines.dsh 是唯一判据，必须接受目标宿主、拒绝旧 0.2 宿主并给出最低版本原因。
+check("engines.dsh 声明 0.3 宿主线", pkg.engines?.dsh === `^${HOST_VERSION}`, JSON.stringify(pkg.engines));
+check("宿主兼容门禁接受 0.3.0-rc.1", evaluatePluginCompatibility(pkg, {}, HOST_VERSION) === undefined);
+const admittedLegacy = evaluatePluginCompatibility(pkg, {}, "0.2.1-rc.5");
+check("宿主兼容门禁拒绝 dsh 0.2.x 并给出 engines.dsh 最低版本原因",
+  admittedLegacy?.requirements?.["engines.dsh"] === `^${HOST_VERSION}`,
+  JSON.stringify(admittedLegacy));
+check("全部宿主 devDependency 与 peerDependency 指向 0.3.0-rc.1",
+  [...Object.keys(pkg.peerDependencies ?? {}), ...Object.keys(pkg.devDependencies ?? {})]
+    .filter((n) => n.startsWith("@deepseek-ai/dsh-"))
+    .every((n) => (pkg.peerDependencies?.[n] ?? pkg.devDependencies?.[n]) === HOST_VERSION),
+  JSON.stringify({ peers: pkg.peerDependencies, dev: pkg.devDependencies }));
 check("dsh bundle patch 未变", pkg.dsh?.bundle?.patch === "./cordis.patch.yml", pkg.dsh?.bundle?.patch);
 
 // ── 3. 面向使用者的文档 ─────────────────────────────────────────────────────

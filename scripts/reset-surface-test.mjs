@@ -21,7 +21,6 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { Context } from "@deepseek-ai/cordis";
-import { Session, SESSION_FORMAT_VERSION } from "@deepseek-ai/dsh-session";
 import { RALPHFLOW_SOURCE_KIND } from "../lib/message-source.js";
 import {
   createAssistantMessage,
@@ -32,7 +31,7 @@ import {
 import * as plugin from "../lib/index.js";
 import { createEngine, resetCauseOf, stepWantsReset } from "../lib/engine.js";
 import { createResetSurface } from "../lib/reset.js";
-import { cleanupTmp, mkTmp, textOf, toolOf } from "./helpers/plugin-harness.mjs";
+import { cleanupTmp, mkTmp, textOf, toolOf, createTestSession } from "./helpers/plugin-harness.mjs";
 
 import { deliveryPorts } from "./helpers/ports.mjs";
 // HOME 隔离（工作协议）：测试绝不读写真实 ~/.dsh。必须在 apply/createEngine 之前设置。
@@ -250,9 +249,9 @@ function setup(workflows, wfName) {
   const ctx = new Context();
   const registered = { tools: [], commands: [], skills: [] };
   const agents = new Map();
-  const session = Session.create(sid, [], { version: SESSION_FORMAT_VERSION, id: sid, createdAt: Date.now(), cwd: ws, isSeeded: false }, 0);
+  const session = createTestSession(sid, ws);
   // 「另一个会话」也必须在同一个项目根里：engines 按项目根查，会话表里没有它就会落回加载目录。
-  const otherSession = Session.create("other-session", [], { version: SESSION_FORMAT_VERSION, id: "other-session", createdAt: Date.now(), cwd: ws, isSeeded: false }, 0);
+  const otherSession = createTestSession("other-session", ws);
 
   // 相位：'idle' | 'turn' | 'maintenance'。runMaintenance 在非 idle 时**同步抛错** ——
   // 这正是宿主 dsh-agent-loop 的契约（`agent "${id}" already has active work`），

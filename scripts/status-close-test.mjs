@@ -270,7 +270,7 @@ console.log("D 外部点击监听只在展开且有实例状态时注册");
   const source = fs.readFileSync(path.join(repo, "src/client/status.tsx"), "utf8");
   const wiring = fs.readFileSync(path.join(repo, "src/client/status-surface.tsx"), "utf8");
   check("复用宿主 UI 原语的外部点击关闭钩子",
-    /import\s*\{[^}]*useDismissOnOutsidePointer[^}]*\}\s*from\s*"@deepseek-ai\/dsh-client-ui-primitives"/.test(source)
+    /import\s*\{[^}]*useDismissOnOutsidePointer[^}]*\}\s*from\s*"@deepseek-ai\/dsh-client-ui-primitives\/client"/.test(source)
     && /useStatusOutsideDismiss\(\s*useDismissOnOutsidePointer\s*,/.test(source));
   check("外部点击关闭钩子显式传入浮层根元素引用",
     /hook\(\s*root\s*,\s*dismiss\.open\s*,\s*setOpened\s*,\s*dismiss\.surface\s*\)/.test(wiring));

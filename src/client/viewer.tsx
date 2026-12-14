@@ -8,7 +8,7 @@
  * 所有颜色、边框、状态色走 dsh 原生 token。
  */
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
-import { Menu, type MenuEntry } from "@deepseek-ai/dsh-client-ui-primitives";
+import { Menu, type MenuEntry } from "@deepseek-ai/dsh-client-ui-primitives/client";
 import type { Context } from "@deepseek-ai/cordis";
 import type { ViewerAsset, ViewerAssetStep, WorkflowStatus } from "../status-contract.js";
 import type { ClientStatus } from "./status-source.js";

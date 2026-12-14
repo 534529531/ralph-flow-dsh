@@ -23,13 +23,12 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { Context } from "@deepseek-ai/cordis";
-import { Session, SESSION_FORMAT_VERSION } from "@deepseek-ai/dsh-session";
 import {
   createAssistantMessage, createToolResultMessage, createUserMessage,
 } from "@deepseek-ai/dsh-llm";
 import { RALPHFLOW_SOURCE_KIND } from "../lib/message-source.js";
 import * as plugin from "../lib/index.js";
-import { cleanupTmp, mkTmp, cmdOf, textOf, toolOf } from "./helpers/plugin-harness.mjs";
+import { cleanupTmp, mkTmp, cmdOf, textOf, toolOf, createTestSession } from "./helpers/plugin-harness.mjs";
 
 // HOME 隔离（工作协议）：测试绝不读写真实 ~/.dsh。必须在 apply 之前设置。
 process.env.HOME = mkTmp("home");
@@ -55,7 +54,7 @@ function mkEnv(ws, sid) {
   const registered = { tools: [], commands: [], skills: [] };
   const steered = [];
   const agents = new Map();
-  const session = Session.create(sid, [], { version: SESSION_FORMAT_VERSION, id: sid, createdAt: Date.now(), cwd: ws, isSeeded: false }, 0);
+  const session = createTestSession(sid, ws);
   agents.set(sid, {
     id: sid,
     session,

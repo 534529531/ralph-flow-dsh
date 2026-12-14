@@ -9,12 +9,11 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { Context } from "@deepseek-ai/cordis";
-import { Session, SESSION_FORMAT_VERSION } from "@deepseek-ai/dsh-session";
 import { RALPHFLOW_SOURCE_KIND } from "../lib/message-source.js";
 import * as plugin from "../lib/index.js";
 // 时长承诺的唯一判据来源（问题二用例共用）：summary 里不许再出现任何时间承诺
 import { findDurationPromises } from "./helpers/time-promise-scan.mjs";
-import { captureAppends } from "./helpers/plugin-harness.mjs";
+import { captureAppends, createTestSession } from "./helpers/plugin-harness.mjs";
 
 // HOME 隔离（任务书 §4 工作协议）：测试绝不读写真实 ~/.dsh（索引/全局工作流目录都在这里）。
 // 必须在 createEngine / apply 之前设置，因为引擎在创建时解析 os.homedir()。
@@ -37,7 +36,7 @@ function mkEnv(ws, sid) {
   /** 捕获插件实际投递的消息对象（不只看文本，要看 source） */
   const sent = [];
   const agents = new Map();
-  const session = Session.create(sid, [], { version: SESSION_FORMAT_VERSION, id: sid, createdAt: Date.now(), cwd: ws, isSeeded: false }, 0);
+  const session = createTestSession(sid, ws);
   agents.set(sid, { id: sid, session, steer: (m) => { sent.push(m); }, followup: (m) => { sent.push(m); } });
   captureAppends(session, sent);
   ctx.provide("tools", { register: (d) => registered.tools.push(d), schemas: () => [] });
@@ -137,7 +136,7 @@ console.log("\nU3 暂停 / 审查门 / 返工：都必须对用户可见");
   const ctx = new Context();
   const registered = { tools: [], commands: [], skills: [] };
   const sent = [];
-  const session = Session.create(sid, [], { version: SESSION_FORMAT_VERSION, id: sid, createdAt: Date.now(), cwd: ws, isSeeded: false }, 0);
+  const session = createTestSession(sid, ws);
   const agent = { id: sid, session, steer: (m) => sent.push(m), followup: (m) => sent.push(m) };
   captureAppends(session, sent);
   ctx.provide("tools", { register: (d) => registered.tools.push(d), schemas: () => [] });
