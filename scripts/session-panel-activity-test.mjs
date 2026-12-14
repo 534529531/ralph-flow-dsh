@@ -41,6 +41,10 @@ const VIRTUAL = {
     export const jsx = (type, props) => ({ type, props });
     export const jsxs = jsx;
     export const jsxDEV = jsx;
+    export const useState = (initial) => [typeof initial === "function" ? initial() : initial, () => {}];
+    export const useSyncExternalStore = (_subscribe, getSnapshot) => getSnapshot();
+    export const useEffect = () => {};
+    export const useRef = (initial) => ({ current: initial });
     export { Fragment };
   `,
   primitives: `export function StateDot() { return null; }`,
@@ -81,8 +85,13 @@ const ctx = {
 };
 await registerWorkflowStatus(ctx);
 
-check("不再向顶栏会话头部动作槽位注册", () => {
-  assert.deepEqual(slots.map((slot) => slot.name), ["conversation.input.dock"]);
+check("不向顶栏会话头部动作槽位注册，只登记输入区与面板内展开/行尾动作", () => {
+  assert.deepEqual(slots.map((slot) => slot.name).sort(), [
+    "conversation.input.dock",
+    "conversation.session.panel.activity.item.actions",
+    "conversation.session.panel.activity.item.content",
+  ]);
+  assert.equal(slots.some((slot) => slot.name === "conversation.session.header.actions"), false);
 });
 check("工作流活动以固定 id / order 注册", () => {
   assert.equal(registered.activity?.id, WORKFLOW_ACTIVITY_ID);
@@ -138,10 +147,10 @@ check("验证中条目给出已返回投票进度", () => {
   assert.equal(item.status, "running");
   assert.match(item.text, /1\/2/);
 });
-check("条目不含 onStop、action、contextMenu", () => {
+check("条目只承载面板内 expand，不含 onStop 或 contextMenu", () => {
   const item = activityItemOf(statusOf({ stage: "gate" }));
   assert.equal(item.onStop, undefined);
-  assert.equal(item.action, undefined);
+  assert.deepEqual(item.action, { kind: "expand" });
   assert.equal(item.contextMenu, undefined);
 });
 check("不暂停时不伪造时间，悬停详情给出任务与报告", () => {

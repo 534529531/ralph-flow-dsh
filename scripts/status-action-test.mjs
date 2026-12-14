@@ -32,6 +32,8 @@ const VIRTUAL = {
     };
     const useId = () => ":r" + (hookIndex++) + ":";
     const useLayoutEffect = () => {};
+    const useEffect = () => {};
+    const useSyncExternalStore = (_subscribe, getSnapshot) => getSnapshot();
     const childList = (props, children) => children.length ? children
       : props?.children === undefined ? [] : Array.isArray(props.children) ? props.children : [props.children];
     const createElement = (type, props, ...children) => {
@@ -42,7 +44,7 @@ const VIRTUAL = {
     const jsxs = jsx;
     const jsxDEV = jsx;
     globalThis.__rfHooks = { reset };
-    export { Fragment, createElement, jsx, jsxs, jsxDEV, useState, useRef, useId, useLayoutEffect };
+    export { Fragment, createElement, jsx, jsxs, jsxDEV, useState, useRef, useId, useLayoutEffect, useEffect, useSyncExternalStore };
   `,
   primitives: `
     export function StateDot() { return null; }

@@ -17,9 +17,9 @@ import type { ClientStatus } from "./status-source.js";
 import { flowPanelStatus, flowPhaseChips, type PhaseChip } from "./phase.js";
 import { connectionNotice } from "./connection.js";
 import { assetMenuLabel, pickAssetName } from "./selection.js";
+import { VIEWER_KIND, VIEWER_TAB_ID } from "./viewer-contract.js";
 
-export const VIEWER_TAB_ID = "ralphflow-viewer";
-export const VIEWER_KIND = "ralphflow-viewer";
+export { VIEWER_KIND, VIEWER_TAB_ID } from "./viewer-contract.js";
 
 type Source = {
   getSnapshot(): ClientStatus;

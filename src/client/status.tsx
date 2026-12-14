@@ -11,6 +11,7 @@ import { StateDot } from "@deepseek-ai/dsh-client-ui-primitives/client";
 import type { Context } from "@deepseek-ai/cordis";
 import { registerViewerTab } from "./viewer.js";
 import { registerWorkflowActivity } from "./activity.js";
+import { registerWorkflowActivityViews } from "./activity-view.js";
 import { statusRemote, type WorkflowStage } from "../status-contract.js";
 import { createStatusSource, type ClientStatus } from "./status-source.js";
 
@@ -71,8 +72,10 @@ function registerUi(ctx: Context): void {
   }, WorkflowStatusAction));
   // 只读查看器：同一个 status source，不新开轮询、不复制下一动作逻辑。
   registerViewerTab(ctx, sourceFor);
-  // 只读工作流活动：宿主 Session Panel 负责绘制与顶栏投影，这里只登记观察。
+  // 只读工作流活动：宿主 Session Panel 负责绘制与顶栏投影，这里登记观察、
+  // 就地展开的只读详情与行尾查看器快捷入口；三者共用同一个状态源。
   registerWorkflowActivity(ctx, sourceFor);
+  registerWorkflowActivityViews(ctx, sourceFor);
 }
 
 /**
