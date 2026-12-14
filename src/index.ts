@@ -19,6 +19,7 @@ import { projectRootOf } from "./paths.js";
 import { createResetSurface } from "./reset.js";
 import { DEFAULT_VERIFIER_PROVIDER, runVerifier } from "./verify.js";
 import { registerVerifierPreset } from "./verifier-preset.js";
+import { installVerifierToolRestriction } from "./verifier-tools.js";
 import { registerTools, registerCommands, SUBMIT_TOOL_NAME } from "./tools.js";
 import { registerSkills, type WorkflowSkillRegistrar } from "./skills.js";
 
@@ -80,6 +81,8 @@ export function apply(ctx: Context, config: Config = {}): void {
   // 验证者的 persona + 只读工具面只能经 Agent Preset 声明。
   // 注册是 best-effort；失败时验证委派在委派前 fail-closed 成 infra。
   void registerVerifierPreset(ctx);
+  // 只读工具面按运行环境在子代理自身作用域动态收口（preset 作用域做限制会误过滤/抛错）。
+  installVerifierToolRestriction(ctx);
   // 配置只决定「选哪个后端」；是否具备全新上下文 / Agent Preset 能力仍由 selectBackend 校验。
   // 未声明 Config schema（宿主不需要额外依赖），非法类型按未配置处理，不让 apply 抛错。
   const configuredProvider = typeof config?.verifierProvider === "string" ? config.verifierProvider.trim() : "";

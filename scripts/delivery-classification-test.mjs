@@ -247,6 +247,8 @@ console.log("\nS3 运行期投递调用点清单（改了清单就必须来改�
     // 未完成项归一化：纯函数，不投递任何东西。
     "src/unfinished.ts": { deliverDirective: 0, deliverNotice: 0, deliverRound: 0, notify: 0 },
     "src/verifier-preset.ts": { deliverDirective: 0, deliverNotice: 0, deliverRound: 0, notify: 0 },
+    // 验证者工具面收口：只读宿主生命周期事件 + 工具服务，不投递任何会话消息。
+    "src/verifier-tools.ts": { deliverDirective: 0, deliverNotice: 0, deliverRound: 0, notify: 0 },
     "src/verify.ts": { deliverDirective: 0, deliverNotice: 0, deliverRound: 0, notify: 0 },
     "src/voting.ts": { deliverDirective: 0, deliverNotice: 0, deliverRound: 0, notify: 0 },
   };
