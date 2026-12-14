@@ -13,6 +13,7 @@ import type { Context } from "@deepseek-ai/cordis";
 import type { ViewerAsset, ViewerAssetStep, WorkflowStatus } from "../status-contract.js";
 import type { ClientStatus } from "./status-source.js";
 import { flowPanelStatus, flowPhaseChips, type PhaseChip } from "./phase.js";
+import { connectionNotice } from "./connection.js";
 import { assetMenuLabel, pickAssetName } from "./selection.js";
 
 export const VIEWER_TAB_ID = "ralphflow-viewer";
@@ -326,6 +327,7 @@ function StepInspector({ asset, flow, step, onClose }: { asset: ViewerAsset; flo
 export function ViewerPage(props: Props) {
   injectViewerCss();
   const status = useSyncExternalStore(props.source.subscribe, props.source.getSnapshot, props.source.getSnapshot);
+  const notice = connectionNotice(status.connection);
   const [chosenName, setChosenName] = useState<string | null>(null);
   const [pinnedName, setPinnedName] = useState<string | null>(() => readStored(ASSET_STORAGE_KEY));
   const [selectedStep, setSelectedStep] = useState<string | null>(null);
@@ -358,7 +360,9 @@ export function ViewerPage(props: Props) {
 
   return <div ref={rootRef} className="ralphflow-viewer" data-ralphflow-viewer>
     <Header asset={asset} flow={flow} catalog={catalog} name={name} running={running} onChoose={choose} />
-    {status.connection !== "live" ? <div className="rv-banner" data-kind={status.error ? "error" : undefined}>{status.error ?? "正在重新同步，显示最后状态。"}</div> : null}
+    {status.error ? <div className="rv-banner" data-kind="error">{status.error}</div> : null}
+    {notice.message ? <div className="rv-banner" data-connection={status.connection}
+      data-kind={notice.terminal ? "terminal" : undefined}>{notice.message}</div> : null}
     {catalog.length === 0 ? <div className="rv-empty"><strong>还没有可显示的工作流</strong><span>在聊天里创建或启动一个工作流后，这里会显示只读结构。</span></div> : null}
     {asset?.invalid ? <div className="rv-banner" data-kind="error">{asset.problems.join("\n")}</div> : null}
     {asset && !asset.invalid ? selectedFlowStep ? <StepInspector asset={asset} flow={flow} step={selectedFlowStep} onClose={() => setSelectedStep(null)} />

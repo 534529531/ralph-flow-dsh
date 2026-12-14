@@ -13,6 +13,7 @@
 import assert from "node:assert/strict";
 import vm from "node:vm";
 import { build } from "esbuild";
+import { connectionNotice } from "../lib/client/connection.js";
 
 const VIRTUAL = {
   react: `
@@ -217,6 +218,34 @@ console.log("E 查看器保持只读");
     assert.equal(labels.some((label) => /启动|暂停|继续|取消|放行|批准/.test(label)), false, labels.join(" | "));
   });
   check("没有远程暂停标记", () => assert.equal(nodes.some((element) => "data-ralphflow-status-pause" in element.props), false));
+}
+
+console.log("F 连接状态横幅");
+{
+  const bannerText = () => {
+    const tree = renderPage();
+    const banners = [...elements(tree)].filter((element) => element.props?.className === "rv-banner");
+    return banners.map(textOf).join("\n");
+  };
+  snapshot = { status, connection: "offline", error: null, catalog: [loopAsset, specAsset] };
+  const offlineText = bannerText();
+  check("可重连断连显示正在重新同步", () => {
+    assert.match(offlineText, /正在重新同步/);
+    assert.equal(offlineText.includes(connectionNotice("offline").message), true);
+  });
+  snapshot = { status, connection: "ended", error: null, catalog: [loopAsset, specAsset] };
+  const endedText = bannerText();
+  check("终结 EOF 显示终结离线文案", () => {
+    assert.match(endedText, /状态流已结束/);
+    assert.equal(endedText.includes(connectionNotice("ended").message), true);
+  });
+  check("终结 EOF 不误报正在重新同步", () => assert.doesNotMatch(endedText, /重新同步/));
+  check("两种连接文案与状态详情共用同一判定来源", () => {
+    assert.notEqual(connectionNotice("offline").message, connectionNotice("ended").message);
+    assert.equal(connectionNotice("ended").terminal, true);
+  });
+  snapshot = { status, connection: "live", error: null, catalog: [loopAsset, specAsset] };
+  check("恢复实时后连接横幅消失", () => assert.equal(bannerText(), ""));
 }
 
 console.log(`\n${passed} passed, ${failed} failed`);

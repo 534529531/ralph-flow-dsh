@@ -14,6 +14,7 @@ import type {
   SessionPanelActivityItem,
 } from "@deepseek-ai/dsh-client-ui-session-panel/client";
 import type { WorkflowStage, WorkflowStatus } from "../status-contract.js";
+import { connectionNotice, type ConnectionState } from "./connection.js";
 import type { ClientStatus } from "./status-source.js";
 
 export const WORKFLOW_ACTIVITY_ID = "ralphflow";
@@ -65,13 +66,22 @@ function verificationProgress(status: WorkflowStatus): string {
 /**
  * One read-only activity item. Deliberately omits `onStop` and `action`: the row
  * reports state, while every instance control stays in the conversation surface.
+ *
+ * The connection suffix and the banner line both come from `connectionNotice`, so
+ * the activity row says exactly what the viewer banner says (终结 EOF is offline,
+ * not forever "resyncing").
  */
-export function activityItemOf(status: WorkflowStatus): SessionPanelActivityItem {
+export function activityItemOf(
+  status: WorkflowStatus,
+  connection: ConnectionState = "live",
+): SessionPanelActivityItem {
   const label = stageLabels[status.stage];
+  const notice = connectionNotice(connection);
+  const suffix = notice.label ? ` · ${notice.label}` : "";
   return {
     id: status.id,
     status: activityStatusOf(status.stage),
-    text: `${status.workflow} · ${status.step} · ${label}${verificationProgress(status)}`,
+    text: `${status.workflow} · ${status.step} · ${label}${verificationProgress(status)}${suffix}`,
     // No machine epoch is exposed by the status contract; `null` keeps the host
     // from synthesizing a trailing time that would change on every observation.
     time: null,
@@ -82,6 +92,7 @@ export function activityItemOf(status: WorkflowStatus): SessionPanelActivityItem
         status.task,
         `第 ${status.failures + 1} 轮 · 返工 ${status.failures} 次`,
         ...(status.report ? [`报告：${status.report}`] : []),
+        ...(notice.message ? [`连接：${notice.message}`] : []),
       ],
     },
   };
@@ -106,17 +117,20 @@ export interface WorkflowActivitySnapshot {
  *
  * The host activity hub compares snapshots by reference; rebuilding the item list
  * on every read would look like a change forever. Rebuild only when the status
- * object identity moves, and keep one frozen empty array when there is no instance.
+ * object identity or the connection outcome moves (the row carries the connection
+ * banner), and keep one frozen empty array when there is no instance.
  */
 export function createWorkflowActivitySnapshot(source: ActivityStatusSource): WorkflowActivitySnapshot {
   let observed: WorkflowStatus | null | undefined;
+  let observedConnection: ConnectionState | undefined;
   let items = NO_ACTIVITY_ITEMS;
   return {
     getSnapshot() {
-      const current = source.getSnapshot().status;
-      if (current !== observed) {
-        observed = current;
-        items = current ? [activityItemOf(current)] : NO_ACTIVITY_ITEMS;
+      const { status, connection } = source.getSnapshot();
+      if (status !== observed || connection !== observedConnection) {
+        observed = status;
+        observedConnection = connection;
+        items = status ? [activityItemOf(status, connection)] : NO_ACTIVITY_ITEMS;
       }
       return items;
     },

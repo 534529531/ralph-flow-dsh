@@ -144,6 +144,15 @@ check("暂停未到上限时只说已暂停", () => {
   assert.match(text, /已暂停/);
   assert.doesNotMatch(text, /返工已到上限/);
 });
+check("提示条不引入启动、取消或放行按钮", () => {
+  for (const stage of ["gate", "paused"]) {
+    assert.equal([...elements(render(statusOf({ stage })))].filter((element) => element.type === "button").length, 0);
+  }
+});
+check("提示条不重复给出继续指引", () => {
+  const text = textOf(render(statusOf({ stage: "gate" })));
+  assert.equal(text.split("/ralphflow-continue").length - 1, 1, text);
+});
 
 console.log(`\n${passed} passed, ${failed} failed`);
 process.exit(failed === 0 ? 0 : 1);

@@ -151,6 +151,31 @@ check("不暂停时不伪造时间，悬停详情给出任务与报告", () => {
   assert.match(item.details.description.join("\n"), /\/tmp\/report\.md/);
 });
 
+console.log("C2 连接结局进入条目后缀与详情横幅（工单 #55）");
+check("live：没有连接后缀，也没有连接横幅", () => {
+  const item = activityItemOf(statusOf(), "live");
+  assert.doesNotMatch(item.text, /同步中|已离线/);
+  assert.doesNotMatch(item.details.description.join("\n"), /连接：/);
+});
+check("可重连断连：后缀「同步中」，详情明确正在重新同步", () => {
+  const item = activityItemOf(statusOf(), "offline");
+  assert.equal(item.text.split("同步中").length - 1, 1, item.text);
+  assert.match(item.details.description.join("\n"), /连接：.*正在重新同步/);
+});
+check("终结 EOF：显示「已离线」，不再说同步中或重新同步", () => {
+  const item = activityItemOf(statusOf(), "ended");
+  assert.match(item.text, /已离线/);
+  assert.doesNotMatch(item.text, /同步中/);
+  const details = item.details.description.join("\n");
+  assert.match(details, /状态流已结束/);
+  assert.doesNotMatch(details, /正在重新同步/);
+});
+check("连接中仍显示一次「同步中」", () => {
+  const item = activityItemOf(statusOf(), "connecting");
+  assert.equal(item.text.split("同步中").length - 1, 1, item.text);
+  assert.match(item.details.description.join("\n"), /正在连接状态流/);
+});
+
 console.log("D 观察快照引用稳定化");
 const source = {
   value: { status: statusOf(), connection: "live", error: null, catalog: [] },
@@ -165,10 +190,23 @@ check("同一状态对象重复读取返回同一数组与同一条目", () => {
   assert.equal(first[0], snapshot.getSnapshot()[0]);
   assert.equal(first[0].status, "running");
 });
-check("状态对象未变、仅外围连接字段变化时保持引用", () => {
+check("状态对象与连接结局都未变时保持引用", () => {
   const before = snapshot.getSnapshot();
-  source.value = { ...source.value, connection: "offline", error: "断连" };
+  source.value = { ...source.value, error: "断连" };
   assert.equal(snapshot.getSnapshot(), before);
+});
+check("连接结局变化后重建条目并给出统一横幅", () => {
+  const before = snapshot.getSnapshot();
+  source.value = { ...source.value, connection: "offline" };
+  const after = snapshot.getSnapshot();
+  assert.notEqual(after, before);
+  assert.match(after[0].text, /同步中/);
+  assert.match(after[0].details.description.join("\n"), /正在重新同步/);
+  source.value = { ...source.value, connection: "ended" };
+  const ended = snapshot.getSnapshot();
+  assert.match(ended[0].text, /已离线/);
+  assert.match(ended[0].details.description.join("\n"), /状态流已结束/);
+  assert.doesNotMatch(ended[0].details.description.join("\n"), /正在重新同步/);
 });
 check("实例阶段变化后产生新快照与新状态", () => {
   const before = snapshot.getSnapshot();

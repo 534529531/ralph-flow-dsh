@@ -211,6 +211,8 @@ console.log("\nS3 运行期投递调用点清单（改了清单就必须来改�
     "src/asset-path.ts": { deliverDirective: 0, deliverNotice: 0, deliverRound: 0, notify: 0 },
     // 只读工作流活动：纯阶段映射与引用稳定快照，不投递任何东西。
     "src/client/activity.ts": { deliverDirective: 0, deliverNotice: 0, deliverRound: 0, notify: 0 },
+    // 连接状态判据：纯函数，只把连接结局翻成统一文案，不投递任何东西。
+    "src/client/connection.ts": { deliverDirective: 0, deliverNotice: 0, deliverRound: 0, notify: 0 },
     "src/client/definition.ts": { deliverDirective: 0, deliverNotice: 0, deliverRound: 0, notify: 0 },
     "src/client/index.ts": { deliverDirective: 0, deliverNotice: 0, deliverRound: 0, notify: 0 },
     // 阶段投影：纯函数，只把状态翻成芯片，不投递任何东西。

@@ -54,6 +54,6 @@ latest = frame("snapshot", 3);
 const off3 = source.subscribe(() => {}); await tick(); assert.equal(opened, 2); assert.equal(source.getSnapshot().status.failures, 3);
 queues[0].push(frame("update", 0)); await tick(); assert.equal(source.getSnapshot().status.failures, 3, "late old opener cannot overwrite a new snapshot");
 queues.at(-1).push(frame("update", 0, "wrong-session")); await tick();
-assert.equal(source.getSnapshot().connection, "offline"); assert.equal(source.getSnapshot().status.failures, 3, "invalid Session frame preserves confirmed data");
+assert.equal(source.getSnapshot().connection, "ended"); assert.equal(source.getSnapshot().status.failures, 3, "invalid Session frame is terminal but preserves confirmed data");
 off3(); source.dispose(); await tick(); assert.equal(closed, 2);
 console.log("status source checks passed — native snapshot consumer, stable values, one lazy shared stream, last unsubscribe, stale generation and Session fences");
