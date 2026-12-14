@@ -68,14 +68,14 @@ console.log("D1 委派请求只带 dsh 契约字段，不注入自造超时");
     JSON.stringify(Object.keys(captured ?? {})));
 
   // 验证契约只有工作流步骤一种：结构化判定字段只有 passed / reason，逐条证据与节点/尝试标识已删除。
-  const schema = captured?.request?.outputSchema;
+  const schema = captured?.outputSchema;
   check("结构化判定 schema 只要求 passed / reason",
     schema?.type === "object" && JSON.stringify(schema.required) === JSON.stringify(["passed", "reason"]) &&
       Object.keys(schema.properties ?? {}).sort().join(",") === "passed,reason" &&
       !("evidence" in (schema?.properties ?? {})) && !("nodeId" in (schema?.properties ?? {})) && !("attemptId" in (schema?.properties ?? {})),
     JSON.stringify(schema));
 
-  const prompt = captured?.request?.prompt?.[0]?.text ?? "";
+  const prompt = captured?.prompt?.[0]?.text ?? "";
   check("CHECK 提示词含本步上下文与落点行", prompt.includes("## 本步上下文") && prompt.includes("## 落点"));
   check("CHECK 提示词含交付物（DO 的 output 承诺）", prompt.includes("交付物") && prompt.includes("实现的代码/文件"), prompt.slice(0, 400));
   // 回归：验证者曾被副本带偏（RA2 取证原文把「产出目录 summary.md 与仓库 summary.md 逐字节相同」
@@ -167,21 +167,21 @@ console.log("\nD4 验证者判定通道：原生 structured 优先，文本标�
   const req = () => ({ instId: "t", step: wf.steps[0], workflow: wf, userTask: "u", checkIndex: 0, artifactsRelDir: ".dsh/ralph-flow/artifacts/t", signal: new AbortController().signal });
 
   await runVerifier({ ctx: mk({ outputSchema: true, agentPreset: true }) }, req());
-  const p1 = captured.request.prompt[0].text;
-  check("structured 可用 → 传 outputSchema", !!captured.request.outputSchema);
+  const p1 = captured.prompt[0].text;
+  check("structured 可用 → 传 outputSchema", !!captured.outputSchema);
   check("structured 可用 → 要求 structured_output 工具", /structured_output/.test(p1));
   check("structured 可用 → **不再**要求 <promise-check> 文本标记", !/promise-check/.test(p1));
 
   await runVerifier({ ctx: mk({ outputSchema: false, agentPreset: true, agentOptions: true, depthLimit: true }) }, req());
-  const p2 = captured.request.prompt[0].text;
-  check("structured 不可用 → 不传 outputSchema", !captured.request.outputSchema);
+  const p2 = captured.prompt[0].text;
+  check("structured 不可用 → 不传 outputSchema", !captured.outputSchema);
   check("structured 不可用 → 降级要求文本标记", /promise-check/.test(p2));
 
   // 角色说明只有一份、且经 Agent Preset 的 persona 行传入；任务消息正文只留事实
   await runVerifier({ ctx: mk() }, req());
-  const p3 = captured.request.prompt[0].text;
-  check("委派选择 ralphflow-verifier preset（0.2.1-rc.2+ 的 persona/工具面通道）", captured.request.agentPreset === VERIFIER_PRESET_ID, String(captured.request.agentPreset));
-  check("不再逐请求传 persona/toolFilter（宿主已删除这两个入口）", !("persona" in captured.request) && !("toolFilter" in captured.request), JSON.stringify(Object.keys(captured.request)));
+  const p3 = captured.prompt[0].text;
+  check("委派选择 ralphflow-verifier preset（0.2.1-rc.2+ 的 persona/工具面通道）", captured.agentPreset === VERIFIER_PRESET_ID, String(captured.agentPreset));
+  check("不再逐请求传 persona/toolFilter（宿主已删除这两个入口）", !("persona" in captured) && !("toolFilter" in captured), JSON.stringify(Object.keys(captured)));
   const preset = verifierPresetDefinition();
   const personaRow = preset.plugins.find((row) => row.id === "persona");
   check("preset 的 persona 行承载验证者角色说明（单一来源）", personaRow?.config?.prefix === VERIFIER_PERSONA, JSON.stringify(personaRow?.config).slice(0, 80));
@@ -191,12 +191,12 @@ console.log("\nD4 验证者判定通道：原生 structured 优先，文本标�
     preset.plugins.some((row) => row.id === "tool-bash") && preset.plugins.some((row) => row.id === "tool-fs-search"), JSON.stringify(preset.plugins.map((row) => row.id)));
   check("任务消息正文不再拼入角色说明（不重复表达）", !p3.includes(VERIFIER_PERSONA) && !p3.includes("你是严格、独立、对抗性的检查者"), p3.slice(0, 100));
   check("步骤 check 仍完整到达验证者", p3.includes("## 检查依据") && p3.includes("核对 X"), p3.slice(0, 200));
-  check("验证请求不含执行者交卷摘要", !("submitSummary" in captured.request) && !/执行者交卷摘要/.test(p3), JSON.stringify(Object.keys(captured.request)));
+  check("验证请求不含执行者交卷摘要", !("submitSummary" in captured) && !/执行者交卷摘要/.test(p3), JSON.stringify(Object.keys(captured)));
   // 模型覆盖经 DSH 原生 agentOptions 传给验证者；没有覆盖时不传（宿主继承父级 = 发起会话当前模型）
   await runVerifier({ ctx: mk() }, { ...req(), model: { providerID: "openai", modelID: "gpt-5" } });
-  check("模型覆盖经原生 agentOptions 传递（不由提示词要求模型自切）", captured.request.agentOptions?.provider === "openai" && captured.request.agentOptions?.model === "gpt-5", JSON.stringify(captured.request.agentOptions));
+  check("模型覆盖经原生 agentOptions 传递（不由提示词要求模型自切）", captured.agentOptions?.provider === "openai" && captured.agentOptions?.model === "gpt-5", JSON.stringify(captured.agentOptions));
   await runVerifier({ ctx: mk() }, req());
-  check("没有模型覆盖 → 不传 agentOptions（宿主 resolveChildAgentOptions 继承父级）", !("agentOptions" in captured.request), JSON.stringify(Object.keys(captured.request)));
+  check("没有模型覆盖 → 不传 agentOptions（宿主 resolveChildAgentOptions 继承父级）", !("agentOptions" in captured), JSON.stringify(Object.keys(captured)));
   // 旧版 persona/toolFilter 通道已随宿主移除：只声明旧能力 → fail-closed，绝不回退。
   {
     let legacyStarts = 0;
@@ -222,7 +222,7 @@ console.log("\nD4 验证者判定通道：原生 structured 优先，文本标�
   }
 }
 
-console.log("\nD4B 双形状载荷：rc.3 只读顶层、rc.5 只读 request，同一份 spec 两端都能启动");
+console.log("\nD4B 拍平载荷：dsh 0.3 宿主只读 spec 顶层，且不再携带 0.2.x 的 request 镜像");
 {
   const wf = { name: "loop", steps: [{ id: "s", check: "核对 X" }], manual_step: [], warnings: [] };
   const parentAgent = { id: "session-owner" };
@@ -234,8 +234,8 @@ console.log("\nD4B 双形状载荷：rc.3 只读顶层、rc.5 只读 request，�
   });
   const CAPS = { outputSchema: true, agentPreset: true, agentOptions: true };
   /**
-   * 假宿主：`read(spec)` 模拟对应版本的 startActivation —— rc.3 只读 spec 顶层，
-   * rc.5 只读 spec.request。它**不**把另一形状当回退，这样测试才能证明两端各自够用。
+   * 假宿主：`read(spec)` 模拟 dsh 0.3 的 startActivation —— 只读 spec 顶层。
+   * 它**不**把 request 当回退，这样测试能证明拍平形状自足。
    */
   const host = (read) => {
     let full = null;
@@ -262,33 +262,16 @@ console.log("\nD4B 双形状载荷：rc.3 只读顶层、rc.5 只读 request，�
   const fields = ({ parent, prompt, agentPreset, outputSchema, agentOptions }) =>
     ({ parent, prompt, agentPreset, outputSchema, agentOptions });
 
-  // rc.3 形状：宿主只读 spec 顶层（0.2.2-rc.3 把 request 拍平后的签名）。
   const rc3 = host((spec) => fields(spec));
   const v3 = await runVerifier({ ctx: rc3.ctx }, req());
-  check("rc.3 形状宿主（只读顶层）拿到完整参数并成功启动",
+  check("dsh 0.3 拍平宿主（只读顶层）拿到完整参数并成功启动",
     v3.status === "passed" && complete(rc3.seen()), JSON.stringify({ status: v3.status, seen: Object.keys(rc3.seen() ?? {}) }));
 
-  // rc.5 形状：宿主只读 spec.request（0.2.1-rc.5 的嵌套签名）。
-  const rc5 = host((spec) => spec.request);
-  const v5 = await runVerifier({ ctx: rc5.ctx }, req());
-  check("rc.5 形状宿主（只读 request）拿到完整参数并成功启动",
-    v5.status === "passed" && complete(rc5.seen()), JSON.stringify({ status: v5.status, seen: Object.keys(rc5.seen() ?? {}) }));
-
-  // 同一份载荷的顶层与 request 必须逐项一致：以后新增字段只改一处会被这里抓住。
-  const top = fields(rc5.full() ?? {});
-  const nested = fields(rc5.full()?.request ?? {});
-  const fieldNames = ["parent", "prompt", "agentPreset", "outputSchema", "agentOptions"];
-  check("payload 顶层与 request 内的任务字段逐项一致",
-    fieldNames.every((k) => JSON.stringify(top[k]) === JSON.stringify(nested[k])),
-    JSON.stringify({ top: Object.keys(top), nested: Object.keys(nested) }));
-
-  // 外层身份/生命周期字段只出现一次；childId/result 用法不变（两版 SubagentActivation 相同）。
-  const spec = rc5.full() ?? {};
-  check("provider/label/signal/delivery 保持在 spec 外层，不复制进 request",
-    spec.provider === "spawn" && typeof spec.label === "string" &&
-    spec.signal instanceof AbortSignal && spec.delivery === "caller" &&
-    !("provider" in (spec.request ?? {})) && !("label" in (spec.request ?? {})) &&
-    !("signal" in (spec.request ?? {})) && !("delivery" in (spec.request ?? {})),
+  // 0.2.x 的 request 嵌套镜像已删除：payload 只保留宿主实际读取的拍平字段。
+  const spec = rc3.full() ?? {};
+  check("payload 不再携带 0.2.x 的 request 嵌套镜像",
+    !("request" in spec) && spec.provider === "spawn" && typeof spec.label === "string" &&
+    spec.signal instanceof AbortSignal && spec.delivery === "caller",
     JSON.stringify(Object.keys(spec)));
 }
 

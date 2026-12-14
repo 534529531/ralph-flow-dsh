@@ -577,7 +577,7 @@ console.log("== N. 插件级端到端：真实链路（工具 → 引擎 → ver
   ctx.provide("subagents", {
     getProvider: () => ({ capabilities: { outputSchema: true, agentPreset: true }, inheritsParentContext: false }),
     startActivation: async (spec) => {
-      starts.push(spec.request);
+      starts.push(spec);
       return { childId: `child-${starts.length}`, result: Promise.resolve({ structured: { passed: true, reason: `第 ${starts.length} 票通过` }, output: [], stopReason: "completed" }) };
     },
   });

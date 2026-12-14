@@ -135,7 +135,7 @@ console.log("L1 运行期 JSONL → 归档 → 报告指路 → 可复盘（验�
   ctx.provide("subagents", {
     getProvider: () => ({ capabilities: { outputSchema: true, agentPreset: true }, inheritsParentContext: false }),
     startActivation: async (spec) => {
-      sentPrompts.push(spec.request.prompt?.[0]?.text ?? null);
+      sentPrompts.push(spec.prompt?.[0]?.text ?? null);
       return { childId: "child", result: Promise.resolve({ structured: { passed: true, reason: REASON }, output: [], stopReason: "completed" }) };
     },
   });

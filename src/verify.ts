@@ -557,15 +557,9 @@ export async function runVerifier(deps: VerifyDeps, req: VerifyRequest): Promise
     }
     // 必须绑定：这是服务方法，内部用 this（expectProvider 等）；解构后裸调用会丢 this。
     const startActivation = activation.bind(svc);
-    // ── 两个**已发布**宿主版本的 SubagentActivationSpec 形状并存 ─────────────────
-    // dsh 0.2.1-rc.5：{ provider, label, request: { parent, prompt, … }, signal, delivery }
-    // dsh 0.2.2-rc.3+：{ provider, label, parent, prompt, … , signal, delivery }（request 被拍平）
-    // 两版都只读自己认识的键：rc.5 的 startActivation 只读 spec.request，rc.3+ 只读顶层；
-    // 另一形状的多余键不会被校验或拒绝（已对照宿主源码核实）。所以同一份
-    // activationRequest 同时放到顶层与 request：rc.3+ 读顶层、rc.5 读 request。
-    //
-    // 这是**两个已发布宿主版本的载荷并存**，不是面向未知版本的通用兜底。新增请求字段时
-    // 只改 activationRequest 一处（两处自动一致），不要加版本嗅探或按字段分别分支。
+    // dsh 0.3（>=0.3.0-rc.1）的 SubagentActivationSpec 是拍平形状：
+    // { provider, label, parent, prompt, … , signal, delivery }。本包只支持 0.3 宿主，
+    // 不再为 0.2.x 维护 request 嵌套镜像；新增请求字段只改这一处。
     const activationRequest = {
       ...(parent === undefined ? {} : { parent }),
       prompt,
@@ -577,7 +571,6 @@ export async function runVerifier(deps: VerifyDeps, req: VerifyRequest): Promise
       provider: name,
       label,
       ...activationRequest,
-      request: activationRequest,
       signal: req.signal,
       // 结果只回给引擎（调用方），不注入主会话：T1 的「执行者看不到验证者」不依赖宿主投递。
       delivery: "caller",
