@@ -172,10 +172,11 @@ export function apply(ctx: Context, config: Config = {}): void {
    *   · {@link deliverDirective} **指令** = 要模型干活（DO / 命令转达 / 交卷提醒）→ `agent.steer`；
    *   · {@link deliverNotice} **播报** = 给人看的记录（验证进度、判定、暂停/完成）→ 直接 append。
    *
-   * `source.form` 决定 context 内容的展开方式，不决定 Chat 是否收录这一行：
-   * 非 user 来源的普通 context 会整行过滤。本包客户端把带 notice + summary 的 append
-   * 日志另投影为会话级 `ralphflow-notice` 节点，才让人类看到记录。
-   * summary 是默认可读的摘要；没有 summary 的内部指令不匹配该客户端 Definition。
+   * `source.form` 决定 context 内容的展开方式，不再决定 Chat 是否收录这一行：
+   * dsh 0.3 默认把非 user 来源的 append 消息渲染成上下文行。本包客户端把带 notice +
+   * summary 的 append 日志另投影为会话级 `ralphflow-notice` 节点，并对该事件声明独占，
+   * 才让每条播报在 Chat 恰好一条记录（不出现私有渲染器与宿主上下文行的双份）。
+   * 没有 summary 的内部指令不匹配该客户端 Definition，交给宿主默认呈现。
    * {@link buildMessage} 就是这个 source 的唯一构造点。
    */
   const buildMessage = (text: string, summary?: string, uiRef?: WorkflowUiRef): ReturnType<typeof createUserMessage> => {
@@ -622,7 +623,7 @@ export function apply(ctx: Context, config: Config = {}): void {
         // 引擎已自行投递（按轮门 / `reset: true` 的步骤必须先换上下文再投任务书 —— 顺序
         // 只能由引擎在替换完成后掌握）：这里**绝不能再投一次**，否则模型会收到两份任务书。
         if (verdict.delivered) return;
-        // 本包客户端以 notice + summary 匹配播报，再由私有节点绕过普通 context 的过滤
+        // 本包客户端以 notice + summary 独占认领播报；非 notice 的 ralphflow 指令交给宿主默认呈现
         if (!verdict.message) return;
         if (!verdict.remind) {
           // 「已暂停等你处理」是**给人看的结果**：模型不需要再干活（该用户动手），

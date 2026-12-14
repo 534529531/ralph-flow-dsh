@@ -257,7 +257,7 @@ check_voting 条目 model  >  步骤 check_model  >  全局 adversarial_check.mo
 | `session/event`（`assistant/message`） | 助手输出消息 | 记录助手文本，供审查门改稿重交去重 |
 | `session/created` | 新会话创建 | 按其项目根补登记动态工作流快捷**技能**（`/ralphflow-<工作流>`） |
 
-播报仍以 `{kind: "ralphflow", form: "notice", summary}` append 到会话。Chat 内置分类会把非 user 来源变成 `context`，普通 context 整行过滤；`form: "notice"` 只决定已可见 context 的展开，不能改变是否可见。本包客户端另注册 `ralphflow-notice` 私有节点与 `conversation.chat.node` 渲染器，明确定位会话级，默认展示摘要、可展开全文。它读 append 日志，reset 后人类时间线保留旧记录，模型仍读替换后的 surface。
+播报仍以 `{kind: "ralphflow", form: "notice", summary}` append 到会话。dsh 0.3 默认把非 user 来源的 append 消息渲染成上下文行；本包客户端另注册 `ralphflow-notice` 私有节点与 `conversation.chat.node` 渲染器，并对 `form: "notice"` 的 append 事件声明 `exclusive: true` 独占 Chat 目标的事件生成，因此每条播报恰好一条可见记录，不再出现私有渲染器与宿主上下文行的双份。节点明确定位会话级，默认展示摘要、可展开全文；非 notice 的 ralphflow append 指令则不做额外拦截，交给宿主默认呈现。它读 append 日志，reset 后人类时间线保留旧记录，模型仍读替换后的 surface。
 
 ---
 

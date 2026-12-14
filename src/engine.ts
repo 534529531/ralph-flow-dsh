@@ -1097,8 +1097,9 @@ export interface ResetOutcome {
 export interface EnginePorts {
   /**
    * **指令**投递给主会话（插件消息 + 唤醒）。用于「要模型干活」的一切投递。
-   * `summary` 是给**用户看**的一行摘要：dsh 客户端按 `source.form === "notice"` + `summary`
-   * 渲染成不展开就能读的 notice 行；省略则退化为不显眼的 opaque 注入行（用户看不到）。
+   * `summary` 是给**用户看**的一行摘要：本包客户端按 `source.form === "notice"` + `summary`
+   * 渲染成不展开就能读的 notice 行；省略则不匹配播报节点，交给宿主 0.3 默认的
+   * 上下文行或回合触发行呈现。
    *
    * `opts.dedupe === false` 表示**引擎自驱的投递**（DO / 推进 / 重置告知等）不去重：
    * 去重本是给「用户连按命令」的护栏，用在状态迁移上会把真实迁移吞掉（实测：手动 reset
