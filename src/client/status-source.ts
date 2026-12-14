@@ -10,7 +10,7 @@ export interface ClientStatus {
   catalog: ViewerAsset[];
 }
 
-/** One lazy stream per Session, shared by the header and dock. Last unsubscribe releases it. */
+/** One lazy stream per Session, shared by the Session Panel activity and the input dock. Last unsubscribe releases it. */
 export function createStatusSource(ctx: Context, sessionId: string) {
   let snapshot: ClientStatus = { status: null, connection: "connecting", error: null, catalog: [] };
   const listeners = new Set<() => void>();

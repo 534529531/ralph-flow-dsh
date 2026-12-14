@@ -82,7 +82,7 @@ const EXPECTED_PEERS = [
   "@deepseek-ai/dsh-subagent", "@deepseek-ai/dsh-session", "@deepseek-ai/dsh-compaction",
   "@deepseek-ai/dsh-commands", "@deepseek-ai/dsh-skill", "@deepseek-ai/dsh-home-paths",
   "@deepseek-ai/dsh-client-ui-chat", "@deepseek-ai/dsh-client-ui-conversation",
-  "@deepseek-ai/dsh-client-ui-renderer", "@deepseek-ai/dsh-typert-protocol",
+  "@deepseek-ai/dsh-client-ui-renderer", "@deepseek-ai/dsh-client-ui-session-panel", "@deepseek-ai/dsh-typert-protocol",
   "@deepseek-ai/dsh-typert-registry", "@deepseek-ai/dsh-api-gateway", "@deepseek-ai/dsh-session-query",
   "@deepseek-ai/dsh-client-ui-primitives", "@deepseek-ai/dsh-client-ui-sidebar-right",
 ];
@@ -93,7 +93,7 @@ check("全部 peer 仍标记 optional（不触发自动补装）", Object.values
 
 const EXPECTED_INJECT = [
   "@deepseek-ai/dsh-client-ui-chat", "@deepseek-ai/dsh-client-ui-conversation",
-  "@deepseek-ai/dsh-client-ui-renderer", "@deepseek-ai/dsh-api-gateway",
+  "@deepseek-ai/dsh-client-ui-renderer", "@deepseek-ai/dsh-client-ui-session-panel", "@deepseek-ai/dsh-api-gateway",
   "@deepseek-ai/dsh-client-ui-primitives", "@deepseek-ai/dsh-client-ui-sidebar-right",
 ];
 check("dsh 客户端插件装配面保持注入集合，external 只走 UI 原语 ./client 子路径",

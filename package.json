@@ -37,6 +37,7 @@
         "@deepseek-ai/dsh-client-ui-chat",
         "@deepseek-ai/dsh-client-ui-conversation",
         "@deepseek-ai/dsh-client-ui-renderer",
+        "@deepseek-ai/dsh-client-ui-session-panel",
         "@deepseek-ai/dsh-api-gateway",
         "@deepseek-ai/dsh-client-ui-primitives",
         "@deepseek-ai/dsh-client-ui-sidebar-right"
@@ -74,6 +75,7 @@
     "@deepseek-ai/dsh-client-ui-chat": "0.3.0-rc.1",
     "@deepseek-ai/dsh-client-ui-conversation": "0.3.0-rc.1",
     "@deepseek-ai/dsh-client-ui-renderer": "0.3.0-rc.1",
+    "@deepseek-ai/dsh-client-ui-session-panel": "0.3.0-rc.1",
     "@deepseek-ai/dsh-typert-protocol": "0.3.0-rc.1",
     "@deepseek-ai/dsh-typert-registry": "0.3.0-rc.1",
     "@deepseek-ai/dsh-api-gateway": "0.3.0-rc.1",
@@ -100,6 +102,7 @@
     "@deepseek-ai/dsh-client-ui-chat": "0.3.0-rc.1",
     "@deepseek-ai/dsh-client-ui-conversation": "0.3.0-rc.1",
     "@deepseek-ai/dsh-client-ui-renderer": "0.3.0-rc.1",
+    "@deepseek-ai/dsh-client-ui-session-panel": "0.3.0-rc.1",
     "@deepseek-ai/dsh-typert-protocol": "0.3.0-rc.1",
     "@deepseek-ai/dsh-typert-registry": "0.3.0-rc.1",
     "@deepseek-ai/dsh-api-gateway": "0.3.0-rc.1",
@@ -153,6 +156,9 @@
       "optional": true
     },
     "@deepseek-ai/dsh-client-ui-renderer": {
+      "optional": true
+    },
+    "@deepseek-ai/dsh-client-ui-session-panel": {
       "optional": true
     },
     "@deepseek-ai/dsh-typert-protocol": {
