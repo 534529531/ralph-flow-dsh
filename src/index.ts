@@ -29,7 +29,7 @@ export const inject = ["tools", "commands", "skills", "subagents", "agents", "se
  * 插件配置。
  *
  * `verifierProvider` 是验证者委派使用的 `ctx.subagents` provider 名，默认 `spawn`
- * （dsh 0.2.2 的全新上下文本后端）。键名带 `verifier` 前缀：本仓已有工作流的**模型**
+ * （dsh 0.3 的全新上下文 + Agent Preset 后端）。键名带 `verifier` 前缀：本仓已有工作流的**模型**
  * provider（`check_model` 的 `providerID`），单叫 `provider` 会让两件事共用一个词。
  */
 export interface Config {
@@ -77,8 +77,8 @@ function lastAssistantText(data: unknown): string | undefined {
 }
 
 export function apply(ctx: Context, config: Config = {}): void {
-  // 0.2.1-rc.2+：验证者的 persona + 只读工具面只能经 Agent Preset 声明。
-  // 注册是 best-effort；失败时验证委派会在 start() 处 fail-closed 成 infra。
+  // 验证者的 persona + 只读工具面只能经 Agent Preset 声明。
+  // 注册是 best-effort；失败时验证委派在委派前 fail-closed 成 infra。
   void registerVerifierPreset(ctx);
   // 配置只决定「选哪个后端」；是否具备全新上下文 / Agent Preset 能力仍由 selectBackend 校验。
   // 未声明 Config schema（宿主不需要额外依赖），非法类型按未配置处理，不让 apply 抛错。

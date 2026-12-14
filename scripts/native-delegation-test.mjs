@@ -9,9 +9,9 @@
  *
  * 本文件断言「我们与原生契约一致」的四件事：
  *   1. 委派只传 dsh 要求的取消句柄（signal），不注入自造超时；
- *   2. 取消（cancel/实例结束）能真正中止在飞验证者；
+ *   2. 取消（cancel/实例结束）能真正中止在飞验证者：发布后经 `dispose()`，启动窗口期在句柄返回时立即销毁；
  *   3. 验证者结果原样交给判定解析（structured 优先，文本兜底，fail-closed）；
- *   4. 后端按配置名解析、按能力校验（全新上下文 + Agent Preset / 旧版 persona+toolFilter），绝不落到 `fork`。
+ *   4. 后端按配置名解析、按能力校验（全新上下文 + Agent Preset），绝不落到 `fork` 或旧版身份通道。
  */
 import fs from "node:fs";
 import os from "node:os";
@@ -197,19 +197,28 @@ console.log("\nD4 验证者判定通道：原生 structured 优先，文本标�
   check("模型覆盖经原生 agentOptions 传递（不由提示词要求模型自切）", captured.request.agentOptions?.provider === "openai" && captured.request.agentOptions?.model === "gpt-5", JSON.stringify(captured.request.agentOptions));
   await runVerifier({ ctx: mk() }, req());
   check("没有模型覆盖 → 不传 agentOptions（宿主 resolveChildAgentOptions 继承父级）", !("agentOptions" in captured.request), JSON.stringify(Object.keys(captured.request)));
-  // 旧版（0.2.0 / 0.2.1-alpha）兼容：没有 agentPreset 能力时回退 person/toolFilter 通道
+  // 旧版 persona/toolFilter 通道已随宿主移除：只声明旧能力 → fail-closed，绝不回退。
   {
+    let legacyStarts = 0;
     const legacyCtx = mk({ outputSchema: true, persona: true, toolFilter: true });
     legacyCtx.subagents.startActivation = undefined;
-    legacyCtx.subagents.start = async (name, request) => {
-      captured = { legacy: true, name, request };
+    legacyCtx.subagents.start = async () => {
+      legacyStarts += 1;
       return { id: "legacy", result: Promise.resolve({ structured: { passed: true, reason: "ok" }, output: [], stopReason: "completed" }) };
     };
-    legacyCtx.tools = { schemas: () => [{ name: "read" }, { name: "write" }, { name: "bash" }] };
     const v = await runVerifier({ ctx: legacyCtx }, req());
-    check("旧版后端（无 agentPreset）→ 回退 legacy 通道", v.status === "passed" && captured.legacy === true, JSON.stringify(v));
-    check("legacy 通道仍传 persona/toolFilter（只读白名单）", captured.request.persona === VERIFIER_PERSONA &&
-      JSON.stringify(captured.request.toolFilter) === JSON.stringify({ allow: ["read", "bash"] }), JSON.stringify(captured.request.toolFilter));
+    check("旧版 persona/toolFilter 后端（无 agentPreset）→ infra，不产生通过判定", v.status === "infra", JSON.stringify(v));
+    check("旧版后端 → 不再调用已删除的 start 入口（零次）", legacyStarts === 0, `legacyStarts=${legacyStarts}`);
+    check("infra 理由点名缺失的 agentPreset 能力", /agentPreset/.test(v.reason), v.reason);
+  }
+  // 已删除的 `tools.schemas()` 绝不能再被调用：测试替身调用即抛错。
+  {
+    let schemaCalls = 0;
+    const noSchemas = mk();
+    noSchemas.tools = { schemas: () => { schemaCalls += 1; throw new Error("tools.schemas() 已随宿主移除，不得调用"); } };
+    const v = await runVerifier({ ctx: noSchemas }, req());
+    check("验证委派不再调用宿主已移除的 tools.schemas()", schemaCalls === 0, `schemaCalls=${schemaCalls}`);
+    check("缺少 schemas 时仍能正常委派", v.status === "passed", JSON.stringify(v));
   }
 }
 
@@ -368,24 +377,24 @@ console.log("\nD4B 双形状载荷：rc.3 只读顶层、rc.5 只读 request，�
     check("provider 始终不注册 → 等待有上限后 infra", !selected.name && !!selected.reason, JSON.stringify(selected));
     check("超时理由点名配置键、期望 provider 名与当前读不到的能力",
       selected.reason.includes("verifierProvider") && selected.reason.includes("late") &&
-      /agentPreset/.test(selected.reason) && /persona/.test(selected.reason) && /toolFilter/.test(selected.reason),
+      /agentPreset/.test(selected.reason) && /inheritsParentContext/.test(selected.reason),
       selected.reason);
   }
   // ⑤ 全新上下文但缺能力 → infra，理由点名缺哪个，且不调用 start
   {
     const m = mk({ spawn: { name: "spawn", capabilities: { outputSchema: true }, inheritsParentContext: false } });
     const v = await runVerifier({ ctx: m.ctx, providerName: "spawn" }, req());
-    check("全新后端既无 agentPreset 也无旧版 persona/toolFilter → infra", v.status === "infra", JSON.stringify(v));
-    check("理由点名配置键、provider 与缺失的能力（agentPreset / persona / toolFilter）",
-      v.reason.includes("verifierProvider") && v.reason.includes("spawn") &&
-      /agentPreset/.test(v.reason) && /persona/.test(v.reason) && /toolFilter/.test(v.reason), v.reason);
+    check("全新后端缺少 agentPreset 能力 → infra", v.status === "infra", JSON.stringify(v));
+    check("理由点名配置键、provider 与缺失的 agentPreset 能力",
+      v.reason.includes("verifierProvider") && v.reason.includes("spawn") && /agentPreset/.test(v.reason), v.reason);
     check("缺能力时不调用 start（不等抛 UNSUPPORTED_CAPABILITY）", m.startCalls() === 0, `startCalls=${m.startCalls()}`);
   }
   {
-    // 旧版 persona/toolFilter 后端仍可被选中（向后兼容）；能力通道与名字无关。
+    // 只声明旧版 persona/toolFilter 的后端不再被接受：稳定 infra，且一次委派都不发。
     const m = mk({ legacy: { name: "legacy", capabilities: { outputSchema: true, persona: true, toolFilter: true }, inheritsParentContext: false } });
     const v = await runVerifier({ ctx: m.ctx, providerName: "legacy" }, req());
-    check("只有旧版 persona/toolFilter 能力的全新后端 → 选中并走 legacy", v.status === "passed" && m.started[0] === "legacy", JSON.stringify({ s: v.status, n: m.started }));
+    check("只有旧版 persona/toolFilter 能力的全新后端 → infra（不再走 legacy）", v.status === "infra", JSON.stringify({ s: v.status, n: m.started }));
+    check("旧版后端 → startActivation 零调用（不是先委派后判故障）", m.startCalls() === 0, `startCalls=${m.startCalls()}`);
   }
   // ⑥ `agent` 字段已从公开契约删除：写进 YAML 也不再影响后端选择
   {
@@ -459,6 +468,154 @@ console.log("D7 子代理池满：验证委派排队等槽，不把判定打成 
   };
   const failed = await runVerifier({ ctx: boom }, req());
   check("非槽位错误不重试，fail-closed 成 infra", boomCount === 1 && failed.status === "infra", JSON.stringify({ boomCount, status: failed.status }));
+}
+
+
+console.log("\nD8 发布后取消闭环：dispose + 监听移除（dsh 0.3 的 caller 取消契约）");
+{
+  const wf = { name: "loop", steps: [{ id: "s", check: "核对 X" }], manual_step: [], warnings: [] };
+  const req = (signal) => ({
+    instId: "t", step: wf.steps[0], workflow: wf, userTask: "u", checkIndex: 0,
+    artifactsRelDir: ".dsh/ralph-flow/artifacts/t", signal,
+  });
+  /** 可观测的 AbortSignal 替身：记录监听增删，并按需触发中止。 */
+  const observableSignal = () => {
+    const state = { aborted: false, added: 0, removed: 0, listeners: new Set() };
+    const signal = {
+      get aborted() { return state.aborted; },
+      addEventListener(type, fn) { if (type === "abort") { state.added += 1; state.listeners.add(fn); } },
+      removeEventListener(type, fn) { if (type === "abort" && state.listeners.delete(fn)) state.removed += 1; },
+      throwIfAborted() { if (state.aborted) { const e = new Error("aborted"); e.name = "AbortError"; throw e; } },
+    };
+    return {
+      state,
+      signal,
+      abort() { state.aborted = true; for (const fn of [...state.listeners]) fn(); },
+    };
+  };
+  const provider = (startActivation) => ({
+    subagents: {
+      getProvider: () => ({ capabilities: { outputSchema: true, agentPreset: true }, inheritsParentContext: false }),
+      startActivation,
+    },
+    agents: { get: () => undefined },
+  });
+
+  // 正常完成：不 dispose、监听移除
+  {
+    const s = observableSignal();
+    let disposed = 0;
+    const ctx = provider(async () => ({
+      childId: "ok",
+      dispose: async () => { disposed += 1; },
+      result: Promise.resolve({ structured: { passed: true, reason: "ok" }, output: [], stopReason: "completed" }),
+    }));
+    const v = await runVerifier({ ctx }, req(s.signal));
+    check("正常完成 → 判定照常解析", v.status === "passed", JSON.stringify(v));
+    check("正常完成 → 不调用 dispose", disposed === 0, `disposed=${disposed}`);
+    check("正常完成 → 中止监听已移除（无泄漏）",
+      s.state.added === 1 && s.state.removed === 1 && s.state.listeners.size === 0,
+      JSON.stringify({ added: s.state.added, removed: s.state.removed, left: s.state.listeners.size }));
+  }
+
+  // 发布后取消：dispose 立即调用，判定收口为 infra
+  {
+    const s = observableSignal();
+    let disposed = 0;
+    let resolveResult;
+    const ctx = provider(async () => ({
+      childId: "inflight",
+      dispose: async () => { disposed += 1; },
+      result: new Promise((resolve) => { resolveResult = resolve; }),
+    }));
+    const running = runVerifier({ ctx }, req(s.signal));
+    await sleep(20);
+    check("startActivation 返回后绑定中止监听（未取消时不销毁）",
+      s.state.added === 1 && s.state.listeners.size === 1 && disposed === 0,
+      JSON.stringify({ added: s.state.added, left: s.state.listeners.size, disposed }));
+    s.abort();
+    check("取消 → 已发布验证子会话立刻 dispose", disposed === 1, `disposed=${disposed}`);
+    resolveResult({ output: [], stopReason: "aborted" });
+    const v = await running;
+    check("取消 → 判定为 infra（不是失败，更不是通过）", v.status === "infra", JSON.stringify(v));
+    check("取消 → 中止监听已移除（无泄漏）",
+      s.state.listeners.size === 0, JSON.stringify({ left: s.state.listeners.size, removed: s.state.removed }));
+  }
+
+  // 启动窗口期取消：句柄返回后立刻销毁，不残留孤儿
+  {
+    const s = observableSignal();
+    let disposed = 0;
+    let resolveStart;
+    const ctx = provider(() => new Promise((resolve) => { resolveStart = resolve; }));
+    const running = runVerifier({ ctx }, req(s.signal));
+    await sleep(20);
+    s.abort();
+    check("启动窗口期：句柄未返回前没有监听可触发", s.state.added === 0, `added=${s.state.added}`);
+    resolveStart({
+      childId: "late",
+      dispose: async () => { disposed += 1; },
+      result: Promise.resolve({ structured: { passed: true, reason: "ok" }, output: [], stopReason: "completed" }),
+    });
+    const v = await running;
+    check("启动窗口期取消 → 句柄返回后立即 dispose（不留孤儿）", disposed === 1, `disposed=${disposed}`);
+    check("启动窗口期取消 → 判定为 infra（不采信可能已返回的通过）", v.status === "infra", JSON.stringify(v));
+  }
+
+  // 委派抛错：同样移除监听
+  {
+    const s = observableSignal();
+    let disposed = 0;
+    const ctx = provider(async () => ({
+      childId: "boom",
+      dispose: async () => { disposed += 1; },
+      result: Promise.reject(new Error("provider exploded")),
+    }));
+    const v = await runVerifier({ ctx }, req(s.signal));
+    check("委派抛错 → infra", v.status === "infra", JSON.stringify(v));
+    check("委派抛错 → 不调用 dispose", disposed === 0, `disposed=${disposed}`);
+    check("委派抛错 → 中止监听已移除（无泄漏）",
+      s.state.added === 1 && s.state.removed === 1 && s.state.listeners.size === 0,
+      JSON.stringify({ added: s.state.added, removed: s.state.removed, left: s.state.listeners.size }));
+  }
+}
+
+console.log("\nD9 实例取消 → 在飞验证子会话 dispose（引擎 + 真实 runVerifier）");
+{
+  const ws = fs.mkdtempSync(path.join(os.tmpdir(), "rf-dispose-cancel-"));
+  let disposed = 0;
+  let startedCount = 0;
+  const ctx = {
+    subagents: {
+      getProvider: () => ({ capabilities: { outputSchema: true, agentPreset: true }, inheritsParentContext: false }),
+      startActivation: async (spec) => {
+        startedCount += 1;
+        const signal = spec.signal;
+        return {
+          childId: `child-${startedCount}`,
+          dispose: async () => { disposed += 1; },
+          result: new Promise((resolve) => {
+            signal.addEventListener("abort", () => resolve({ output: [], stopReason: "aborted" }), { once: true });
+          }),
+        };
+      },
+    },
+    agents: { get: () => undefined },
+  };
+  const e = createEngine(ws, { ...deliveryPorts(), verify: (r) => runVerifier({ ctx }, r), log: () => {} });
+  e.ensureLayout();
+  const sid = "d9";
+  e.start("loop", "取消闭环", sid);
+  const iid = e.listInstances().at(-1).id;
+  e.onSubmit(sid, "完成");
+  await sleep(120);
+  const voteCount = voterCountOf(e.loadWorkflow("loop").def.steps[0]);
+  check("验证在飞（每票一笔并发委派）", e.readState(iid).delegations.length === voteCount, `delegations=${e.readState(iid).delegations.length}, voteCount=${voteCount}`);
+  e.cancelInstance(sid, undefined, "用户中止");
+  await sleep(120);
+  check("取消实例 → 每笔在飞验证子会话都已 dispose", disposed === voteCount, `disposed=${disposed}, voteCount=${voteCount}`);
+  check("取消实例 → 实例已取消销毁，判定不落成步骤失败", e.readState(iid) === null);
+  fs.rmSync(ws, { recursive: true, force: true });
 }
 
 console.log(`\n${pass} passed, ${fail} failed`);
