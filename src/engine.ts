@@ -4554,7 +4554,7 @@ export function createEngine(projectDir: string, ports: EnginePorts, runtime: Ru
         if (resumeVoting) {
           const { pending, verification } = resumeVotingRound(instId, state, wf, step);
           if (!pending) return { ok: true, text: `▶️ 步骤 ${step.id} 的判定已全部通过，已恢复。` };
-          return { ok: true, verification, text: `▶️ 已解除暂停（原因：${pauseLabel(reason)}）：保留已通过的 ${keptVerdicts.length} 票，已对其余 ${pending} 票发起重新验证（基础设施故障不计失败）。` };
+          return { ok: true, verification, text: `▶️ 已解除暂停（原因：${pauseLabel(reason)}）：保留已通过的 ${keptVerdicts.length} 票，重新验证其余 ${pending} 票（基础设施故障不计失败）。` };
         }
         return { ok: true, verification: launchVerification(instId, state, wf, step), text: `▶️ 已解除暂停（原因：${pauseLabel(reason)}），已重新委派独立验证者检查步骤 \`${step.id}\`。` };
       }
