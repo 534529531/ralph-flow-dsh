@@ -1,5 +1,5 @@
 /** Real dsh web acceptance, including native spawn voters, reset and browser negative control.
- * Run after build: PLAYWRIGHT_MODULE=/path/to/playwright/index.mjs node scripts/ui-notice-web.mjs
+ * Run after build: PATH="$PWD/node_modules/.bin:$PATH" PLAYWRIGHT_MODULE=/path/to/playwright/index.mjs node scripts/ui-notice-web.mjs
  * All host data and workspaces are isolated. No remote model requests are made.
  */
 import fs from "node:fs";
@@ -9,10 +9,17 @@ import path from "node:path";
 import { spawn, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import assert from "node:assert/strict";
-import { Session, SESSION_FORMAT_VERSION } from "@deepseek-ai/dsh-session";
+import { buildSessionHeader, checkSessionLog } from "@deepseek-ai/dsh-session";
+import { ArraySessionData } from "@deepseek-ai/dsh-session-data";
+import { Session } from "@deepseek-ai/dsh-session-store";
 import { fileURLToPath } from "node:url";
 
 const repo = fileURLToPath(new URL("../", import.meta.url));
+const versionCheck = spawnSync("dsh", ["--version"], { encoding: "utf8" });
+assert.equal(versionCheck.status, 0, "acceptance must launch the selected dsh CLI");
+const runtimeVersion = versionCheck.stdout.trim();
+assert.equal(runtimeVersion, JSON.parse(fs.readFileSync(path.join(repo, "node_modules/@deepseek-ai/dsh/package.json"))).version,
+  "CLI and test imports must come from the same dsh release");
 const VOTE_COUNT = yaml.load(fs.readFileSync(new URL("../workflows/loop/workflow.yaml", import.meta.url), "utf8")).steps[0].check_voting.length;
 const voterNotice = new RegExp(`验证者 \\d+/${VOTE_COUNT}`);
 const { chromium } = await import(process.env.PLAYWRIGHT_MODULE ?? "/home/yj/.npm/_npx/e41f203b7505f1fb/node_modules/playwright/index.mjs");
@@ -59,18 +66,14 @@ async function until(fn, label, timeout = 15000) {
   while (Date.now() < end) { const result = await fn(); if (result) return result; await pause(80); }
   throw new Error(`timeout: ${label}`);
 }
-const versionCheck = spawnSync("dsh", ["--version"], { encoding: "utf8" });
-assert.equal(versionCheck.status, 0, "acceptance must launch the selected dsh CLI");
-const runtimeVersion = versionCheck.stdout.trim();
-assert.equal(runtimeVersion, JSON.parse(fs.readFileSync(path.join(repo, "node_modules/@deepseek-ai/dsh/package.json"))).version,
-  "CLI and test imports must come from the same dsh release");
 const evidence = { runtime: `dsh ${runtimeVersion}`, controlled: "local model outputs; real AgentLoop, ToolRuntime, spawn, persistence, Chat DOM", runs: {} };
 try {
   const authUrl = await until(() => log.match(/dsh web: (http:\/\/[^\s]+)/)?.[1], "web startup", 30000);
   const base = new URL(authUrl).origin;
   async function api(route) {
-    const r = await fetch(`${base}/__notice/${route}`); const value = await r.json();
-    assert.equal(r.status, 200, JSON.stringify(value)); return value;
+    const r = await page.request.get(`${base}/__notice/${route}`);
+    assert.equal(r.status(), 200, route);
+    return r.json();
   }
   browser = await chromium.launch({ executablePath: process.env.CHROMIUM_PATH ?? "/home/yj/.cache/ms-playwright/chromium-1234/chrome-linux64/chrome" });
   page = await browser.newPage({ locale: "zh-CN", viewport: { width: 1440, height: 1100 } });
@@ -130,9 +133,11 @@ try {
   console.log("web ready; native loop voters; parent idle");
   await select("loop");
   let state = await stateOf(sid); await assertChatNotices(state);
-  const summary = page.locator("[data-ralphflow-notice] > summary").first();
+  const firstNotice = page.locator("[data-ralphflow-notice]").first();
+  const summary = firstNotice.locator("summary");
   await summary.focus(); await page.keyboard.press("Enter");
-  assert.equal(await summary.locator("..").getAttribute("open"), "");
+  assert.equal(await firstNotice.getAttribute("open"), "");
+  assert.equal(await firstNotice.locator(".ralphflow-notice-text").evaluate((el) => getComputedStyle(el).whiteSpace), "pre-wrap");
   await page.keyboard.press("Enter");
   assert.equal(state.events.filter((e) => e.type === "turn/start").length, 1);
   assert.equal(state.inboxPending, false);
@@ -154,7 +159,10 @@ try {
   // add host runtime-context / skill-catalog snapshots; these are not part of the reset.
   const doEvent = state.events.find((e) => e.seq > rep.seq && e.type === "user/message" && JSON.stringify(e.data.content).includes("本步要做什么"));
   const prefix = state.events.filter((e) => e.seq <= doEvent.seq);
-  const boundary = Session.create(sid, prefix, { version: SESSION_FORMAT_VERSION, id: sid, createdAt: 0, cwd: workspace, isSeeded: false }, 0);
+  const logData = checkSessionLog(sid, buildSessionHeader(sid, { cwd: workspace }), prefix, 0, "restore");
+  const boundary = Session.fromData(new ArraySessionData(logData, {
+    getState: () => undefined, getStates: () => ({ states: {}, asOfSeq: 0 }),
+  }), { mode: "restore" });
   const boundaryMessages = boundary.deriveMessages();
   assert.equal(boundaryMessages.length, 3);
   const msgText = (m) => m.content.filter((b) => b.type === "text").map((b) => b.text).join("\n");
@@ -218,6 +226,18 @@ try {
     await select(mode); await api(`release?pass=${mode === "gate"}`);
     const result = await until(async () => { const s = await stateOf(sessionId); return notices(s).some((e) => mode === "pause" ? /暂停/.test(e.data.source.summary) : /审查门/.test(e.data.source.summary)) && s; }, `${mode} notice`);
     await assertChatNotices(result, 5000, sessionId); await page.reload(); await assertChatNotices(result, 5000, sessionId);
+    const desktop = page.viewportSize();
+    for (const viewport of [{ width: 360, height: 800 }, desktop]) {
+      await page.setViewportSize(viewport);
+      // The host animates the transcript column as the Session Panel docks.
+      await page.waitForFunction(() => {
+        const row = document.querySelector("[data-ralphflow-notice]")?.getBoundingClientRect();
+        const dock = document.querySelector("[data-ralphflow-status-action]")?.getBoundingClientRect();
+        const prompt = document.querySelector(".ralphflow-status-action-text");
+        return row?.width > 0 && dock && Math.abs(row.left - dock.left) < 1 && Math.abs(row.right - dock.right) < 1
+          && prompt?.clientWidth > 0 && prompt.scrollWidth <= prompt.clientWidth;
+      }, undefined, { timeout: 5000 });
+    }
     await page.screenshot({ path: path.join(out, `${mode}-refreshed.png`) });
     assert.equal(result.status, "idle"); assert.equal(result.inboxPending, false);
     evidence.runs[mode] = { sessionId, ...record(result) };

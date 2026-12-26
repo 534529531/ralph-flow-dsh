@@ -45,9 +45,10 @@ const predicate = chat.slice(head.index, end);
 export const isVisibleChatNode = vm.runInNewContext(`(${predicate})`);
 
 /** Load the published factory and collect its real Definition and renderer registration. */
-export function loadNoticeClient({ disabled = false } = {}) {
+export function loadNoticeClient({ disabled = false, document } = {}) {
   let entry;
   vm.runInNewContext(fs.readFileSync(new URL("../../lib/client.js", import.meta.url), "utf8"), {
+    document,
     window: { __ModuleLoader__: { load: (record) => { entry = record; } } },
   });
   const plugin = entry.factory((id) => {

@@ -207,5 +207,22 @@ console.log("E. 会话级定位：回合内播报不被折叠，重置后人类�
   check("播报锚定原始 append 事件 seq", node?.anchorSeq === 3, String(node?.anchorSeq));
 }
 
+console.log("F. 浏览器首次加载打包客户端时，输入区提示与播报共用有效样式");
+{
+  const styles = [];
+  const document = {
+    createElement: () => ({ dataset: {} }),
+    head: { appendChild: (style) => styles.push(style) },
+    querySelector: (selector) => selector === "style[data-ralphflow-status-css]"
+      ? styles.find((style) => "ralphflowStatusCss" in style.dataset) ?? null : null,
+  };
+  const browser = loadNoticeClient({ document });
+  const sheet = () => document.querySelector("style[data-ralphflow-status-css]")?.textContent ?? "";
+  check("首条播报出现前输入区提示已有样式", sheet().includes(".ralphflow-status-action "));
+  browser.visible(message(3, { form: "notice" }));
+  check("播报正文保留换行", /\.ralphflow-notice-text\s*\{[^}]*white-space:\s*pre-wrap/.test(sheet()));
+  check("播报与提示只挂载一份样式", styles.length === 1);
+}
+
 console.log(`\n${pass} passed, ${fail} failed`);
 process.exit(fail === 0 ? 0 : 1);

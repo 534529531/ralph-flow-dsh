@@ -10,13 +10,13 @@ export const inject = ["uiConversation", "slots"];
 
 /** Native disclosure keeps every summary readable and the full record keyboard accessible. */
 export function NoticeRow({ node }: { node: ChatNode<typeof RALPHFLOW_NOTICE_KIND> }) {
-  injectStatusCss();
   return createElement("details", { "data-ralphflow-notice": String(node.anchorSeq), className: "ralphflow-notice" },
   createElement("summary", null, node.data.summary),
   createElement("div", { className: "ralphflow-notice-text" }, node.data.text));
 }
 
 export function apply(ctx: Context): void {
+  injectStatusCss();
   ctx.inject(["remote", "sessions"], (child) => registerWorkflowStatus(child));
   ctx.uiConversation.events.register(noticeDefinition);
   ctx.slots.inject("conversation.chat.node", () => ctx.slots.register({

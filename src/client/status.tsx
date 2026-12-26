@@ -30,7 +30,6 @@ export function injectStatusCss(): void {
   style.textContent = statusCss;
   document.head.appendChild(style);
 }
-injectStatusCss();
 
 function StatusDot({ stage }: { stage: WorkflowStage }) {
   const state = stage === "done" ? "done" : stage === "gate" || stage === "paused" ? "warning"
@@ -87,7 +86,7 @@ export const statusCss = `
 .ralphflow-status-dot { flex: none; }
 .ralphflow-status-action-dock { width: calc(100% - 2 * var(--dsh-composer-side-clearance) - 4 * var(--dsh-composer-dock-inset)); margin: 0 auto; }
 .ralphflow-status-action { box-sizing: border-box; width: 100%; max-width: calc(var(--dsh-composer-card-max-width) - 4 * var(--dsh-composer-dock-inset)); margin: 0 auto; display: flex; align-items: center; gap: 8px; padding: 4px 12px; border: 0; border-radius: var(--dsw-radius-md); background: var(--dsw-alias-bg-layer-2); box-shadow: var(--dsw-elevation-panel); color: var(--dsw-alias-label-primary); font-size: var(--dsh-content-font-size-secondary); line-height: var(--dsw-font-xs-13-line-height); min-height: 36px; --dsw-elevation-stroke-color: var(--dsw-alias-border-l1); }
-.ralphflow-status-action-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ralphflow-status-action-text { min-width: 0; white-space: normal; overflow-wrap: anywhere; text-wrap: balance; }
 /* The timeline broadcast row keeps its record role; only its radius/font move to tokens. */
 .ralphflow-notice { margin: 8px 0; padding: 8px 12px; border-radius: var(--dsw-radius-sm); background: var(--dsw-alias-bg-module-platform); color: inherit; font-size: var(--dsh-content-font-size-secondary); line-height: 1.6; overflow-wrap: anywhere; }
 .ralphflow-notice > summary { cursor: pointer; }
