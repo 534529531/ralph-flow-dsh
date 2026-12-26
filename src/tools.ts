@@ -28,7 +28,7 @@
 import type { Context } from "@deepseek-ai/cordis";
 import type { Agent } from "@deepseek-ai/dsh-agent";
 import { defineTool } from "@deepseek-ai/dsh-tools";
-import type { Engine } from "./engine.js";
+import type { Engine, ToolResult } from "./engine.js";
 
 export interface ToolContext {
   ctx: Context;
@@ -95,10 +95,17 @@ export function registerTools(deps: ToolContext): Map<string, ToolHandler> {
     return result.text;
   };
 
+  // 单次无头运行在主回合结束后只等 dsh 子会话。程序进程不在其中，交接前须保持回合活跃。
+  // 按宿主服务判断，工作流来源限制（ignoreWorkspaceWorkflows）与宿主退出时机无关。
+  const waitForProgramHandoff = async (result: ToolResult) => {
+    if (result.programHandoff && ctx.get?.("headlessStartup")) await result.programHandoff;
+    return result;
+  };
+
   const continueHandler: ToolHandler = async (args, agent) => {
     const sessionId = sessionIdOf(agent);
     if (!sessionId) return "找不到当前会话。";
-    const result = await engineOf(agent).continueInstance(sessionId, args?.instance ? String(args.instance) : undefined);
+    const result = await waitForProgramHandoff(engineOf(agent).continueInstance(sessionId, args?.instance ? String(args.instance) : undefined));
     return result.text;
   };
 
@@ -133,7 +140,7 @@ export function registerTools(deps: ToolContext): Map<string, ToolHandler> {
     const unfinished = Array.isArray(args?.unfinished)
       ? (args.unfinished as unknown[]).map((item) => String(item ?? "").trim()).filter((item) => item.length > 0)
       : [];
-    const result = await engineOf(agent).onSubmit(sessionId, summary, unfinished);
+    const result = await waitForProgramHandoff(engineOf(agent).onSubmit(sessionId, summary, unfinished));
     return { text: result.text, conclude: result.ok };
   };
 

@@ -1055,6 +1055,8 @@ export interface WorkflowEntry {
 export interface ToolResult {
   ok: boolean;
   text: string;
+  /** 程序结果落账或交给独立验证者时完成，独立验证仍由宿主异步跟进。 */
+  programHandoff?: Promise<void>;
 }
 
 /** reset 门的投递物：交接稿（模型可见）+ 给用户看的可见告知（随后被遮蔽，只留给 Chat 视图）。 */
@@ -2874,6 +2876,10 @@ export function createEngine(projectDir: string, ports: EnginePorts, runtime: Ru
     return false;
   }
 
+  function startProgram(instId: string, state: InstanceState, wf: WorkflowDef, step: StepDef, text: string): ToolResult {
+    return { ok: true, text, programHandoff: launchProgram(instId, state, wf, step) };
+  }
+
   async function launchProgram(instId: string, state: InstanceState, wf: WorkflowDef, step: StepDef): Promise<void> {
     const argv = step.check_command!;
     const runId = randomUUID();
@@ -2911,7 +2917,7 @@ export function createEngine(projectDir: string, ports: EnginePorts, runtime: Ru
     logEvent(instId, "info", `program_${result.kind}`, { step: step.id, ms: Date.now() - startedAt });
     if (result.kind === "passed" && stepHasVerification(step) && !allPassedVerified(fresh, step)) {
       if (voterCountOf(step)) resumeVotingRound(instId, fresh, wf, step);
-      else await launchVerification(instId, fresh, wf, step);
+      else void launchVerification(instId, fresh, wf, step);
       return;
     }
     applyRoundOutcome(instId, fresh, wf, step, result, startedAt);
@@ -4244,8 +4250,7 @@ export function createEngine(projectDir: string, ports: EnginePorts, runtime: Ru
     logEvent(instId, "info", "do_submitted", { step: step.id });
     const receipt = resubmitted ? "已受理重新交卷" : "交卷已受理";
     if (step.check_command) {
-      void launchProgram(instId, state, wf, step);
-      return { ok: true, text: `🔍 ${receipt}，正在执行程序验证，本轮结束。` };
+      return startProgram(instId, state, wf, step, `🔍 ${receipt}，已发起程序验证，本轮结束。`);
     }
     if (!stepHasVerification(step)) {
       const atGate = skipVerification(instId, state, wf, step);
@@ -4537,8 +4542,7 @@ export function createEngine(projectDir: string, ports: EnginePorts, runtime: Ru
       pushHistory(state, "resume", `from=${reason}`);
       logEvent(instId, "info", "resume", { step: state.current_step, from: reason });
       if (state.do_submitted && step.check_command && !state.program) {
-        void launchProgram(instId, state, wf, step);
-        return { ok: true, text: `▶️ 步骤 ${step.id} 已恢复，正在执行程序验证。` };
+        return startProgram(instId, state, wf, step, `▶️ 步骤 ${step.id} 已恢复，已发起程序验证。`);
       }
       writeState(state, instId);
       if (state.do_submitted) {
@@ -4590,8 +4594,7 @@ export function createEngine(projectDir: string, ports: EnginePorts, runtime: Ru
     }
     if (step.check_command && !state.program) {
       if (!state.do_submitted) return { ok: false, text: "请先完成本步并交卷，程序验证通过后才能推进。" };
-      void launchProgram(instId, state, wf, step);
-      return { ok: true, text: "本轮尚未执行程序验证，正在验证。" };
+      return startProgram(instId, state, wf, step, "本轮已发起程序验证。");
     }
     if (checksPassed(state, step)) {
       const byDefinition = !stepHasVerification(step) && !state.program;
