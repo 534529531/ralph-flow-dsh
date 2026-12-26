@@ -170,7 +170,7 @@ export function registerTools(deps: ToolContext): Map<string, ToolHandler> {
     },
     {
       name: "ralphflow_status",
-      description: "查看工作流状态、本轮判定、多验证者投票的每票进度与最近轨迹；实例已结束并销毁时指向它的历史报告。**无参且本会话没有活跃实例时，给出全部活跃实例的概览（含属主会话）**。",
+      description: "查看工作流状态、程序验证、本轮判定、多验证者投票的每票进度与最近轨迹；实例已结束并销毁时指向它的历史报告。**无参且本会话没有活跃实例时，给出全部活跃实例的概览（含属主会话）**。",
       params: {
         instance: { type: "string", description: "实例 ID（可前缀）；缺省看当前会话实例，本会话没有就给全部活跃实例的概览。" },
       },
@@ -280,7 +280,7 @@ export function registerCommands(deps: ToolContext & { handlers: Map<string, Too
         const instance = parts[0] ? `，instance = \`${parts[0]}\`` : "";
         return {
           kind: "directive",
-          text: `用户执行了 /ralphflow-continue。\`ralphflow_continue\` 只用于三种情况：**批准手动审查**（🙋 步骤停下等你放行：有 \`check\` / \`check_voting\` 的是已通过独立验证，没有 \`check\` / \`check_voting\` 的是已跳过对抗性验证的纯人工审查——两者都直接放行进入下一步，不重复验证）、**恢复暂停**（先看 \`/ralphflow-status\` 的失败原因，修复后调用，重置失败计数并重试；投票步的基础设施故障恢复只重跑未通过的票，已通过的保留）、**接管中断/他人实例**。有 \`check\` / \`check_voting\` 的普通步骤推进是自动的，不要调用它。
+          text: `用户执行了 /ralphflow-continue。\`ralphflow_continue\` 只用于三种情况：**放行审查门**（有 \`check_command\` 时程序验证已通过。有 \`check\` 或 \`check_voting\` 时独立验证已通过，没有 \`check\` 且没有 \`check_voting\` 时已跳过对抗性验证。放行直接进入下一步）、**恢复暂停**（先看 \`/ralphflow-status\` 的失败原因，修复后调用，重置失败计数并重试；投票步的基础设施故障恢复只重跑未通过的票，已通过的保留）、**接管中断/他人实例**。普通步骤由引擎自动推进。
 
 请调用 \`ralphflow_continue\` 工具${instance}。若不带实例 id 且本会话没有活跃实例，工具**只在恰好一个无属主实例时自动接管**；否则会列出候选（含属主会话）并要求显式指定 —— 把它展示给用户并询问接管哪个，再带 \`instance\` 调用。按工具结果行动：进入 DO 就执行该步任务；验证中就简短说明；完成就说「工作流结束」；暂停就说明原因与下一步。`,
         };
@@ -317,7 +317,7 @@ export function registerCommands(deps: ToolContext & { handlers: Map<string, Too
         const reason = parts.length > 1 ? `，reason = \`${parts.slice(1).join(" ")}\`` : "";
         return {
           kind: "directive",
-          text: `用户执行了 /ralphflow-cancel，要取消实例${instance}。请调用 \`ralphflow_cancel\` 工具${reason}——它会中止任何在飞的独立验证会话、把最终报告归档到精确路径并销毁实例目录；产出目录保留。若报告归档失败，它会保留实例目录不销毁并告警，请如实转达。然后向用户简短确认已取消（或转达错误），并把工具返回的报告路径给用户。`,
+          text: `用户执行了 /ralphflow-cancel，要取消实例${instance}。请调用 \`ralphflow_cancel\` 工具${reason}——它会终止当前程序验证和独立验证会话、把最终报告归档到精确路径并销毁实例目录；产出目录保留。若报告归档失败，它会保留实例目录不销毁并告警，请如实转达。然后向用户简短确认已取消（或转达错误），并把工具返回的报告路径给用户。`,
         };
       },
     },

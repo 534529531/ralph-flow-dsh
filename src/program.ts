@@ -1,0 +1,65 @@
+import { spawn, execFile, type ChildProcess } from "node:child_process";
+
+export type ProgramResult = { kind: "passed" | "failed" | "infra"; reason: string };
+
+/** npm 等入口会再拉起测试进程。取消时清理整组，避免遗留进程继续改写项目。 */
+function stopTree(child: ChildProcess): void {
+  if (!child.pid) return;
+  if (process.platform === "win32") {
+    execFile("taskkill.exe", ["/PID", String(child.pid), "/T", "/F"], { windowsHide: true }, error => {
+      if (error) child.kill();
+    });
+  } else {
+    try { process.kill(-child.pid, "SIGKILL"); }
+    catch { child.kill("SIGKILL"); }
+  }
+}
+
+/** 只保留两个输出流合计的尾部。按流解码，避免截断跨块的 UTF-8 字符。 */
+export async function runProgram(argv: string[], cwd: string, signal: AbortSignal, timeoutSeconds = 600): Promise<ProgramResult> {
+  const limit = 4000;
+  const label = JSON.stringify(argv);
+  try {
+    signal.throwIfAborted();
+    const child = spawn(argv[0], argv.slice(1), {
+      cwd, stdio: ["ignore", "pipe", "pipe"], detached: process.platform !== "win32", windowsHide: true,
+    });
+    let timedOut = false;
+    const stop = () => {
+      stopTree(child);
+      child.stdout.destroy();
+      child.stderr.destroy();
+    };
+    const timer = setTimeout(() => {
+      timedOut = true;
+      stop();
+    }, timeoutSeconds * 1000);
+    signal.addEventListener("abort", stop, { once: true });
+    let tail = "";
+    let truncated = false;
+    const append = (chunk: string) => {
+      tail += chunk;
+      if (tail.length > limit) {
+        truncated = true;
+        tail = tail.slice(-limit);
+      }
+    };
+    child.stdout.setEncoding("utf8").on("data", append);
+    child.stderr.setEncoding("utf8").on("data", append);
+    return await new Promise<ProgramResult>((resolve, reject) => {
+      child.once("error", reject);
+      child.once("close", (code, signal) => {
+        if (timedOut) return resolve({ kind: "infra", reason: `程序验证超时（${timeoutSeconds} 秒）：${label}` });
+        if (code === 0) return resolve({ kind: "passed", reason: "程序验证通过，退出码 0" });
+        const detail = signal ? `收到信号 ${signal}` : `退出码 ${code}`;
+        const output = tail ? `\n程序输出${truncated ? "（已截断，保留末尾）" : ""}：\n${tail}` : "";
+        resolve({ kind: code === null ? "infra" : "failed", reason: `程序验证 ${label}，${detail}${output}` });
+      });
+    }).finally(() => {
+      clearTimeout(timer);
+      signal.removeEventListener("abort", stop);
+    });
+  } catch (e) {
+    return { kind: "infra", reason: `无法启动程序验证 ${label}（工作目录 ${cwd}）：${e instanceof Error ? e.message : String(e)}` };
+  }
+}

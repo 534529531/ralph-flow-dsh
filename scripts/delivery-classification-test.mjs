@@ -242,6 +242,7 @@ console.log("\nS3 运行期投递调用点清单（改了清单就必须来改�
     "src/paths.ts": { deliverDirective: 0, deliverNotice: 0, deliverRound: 0, notify: 0 },
     // 暂停原因词表：纯映射，不投递任何东西。
     "src/pause.ts": { deliverDirective: 0, deliverNotice: 0, deliverRound: 0, notify: 0 },
+    "src/program.ts": { deliverDirective: 0, deliverNotice: 0, deliverRound: 0, notify: 0 },
     "src/reset.ts": { deliverDirective: 0, deliverNotice: 0, deliverRound: 0, notify: 0 },
     // 技能注册面：名字不合语法的工作流要**当场把原因说清给人听**（播报，不唤醒）—— 唯一的投递点。
     "src/skills.ts": { deliverDirective: 0, deliverNotice: 1, deliverRound: 0, notify: 0 },

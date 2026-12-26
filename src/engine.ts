@@ -9,6 +9,8 @@
  *   交卷了吗（do_submitted）/ 判定落地了吗（verdicts）/ 有在飞委派吗（delegations）/ 暂停了吗（paused）
  */
 import fs from "node:fs";
+import { randomUUID } from "node:crypto";
+import { runProgram, type ProgramResult } from "./program.js";
 import { normalizeUnfinished } from "./unfinished.js";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -282,6 +284,9 @@ export interface StepDef {
    * 其余键（`check`/`check_voting`/`check_model`/`inputs`/未识别键）一律**加载期告警并指路**。
    */
   workflow?: string;
+  check_command?: string[];
+  /** 秒，默认 600。 */
+  check_command_timeout?: number;
   check?: string;
   /**
    * 多验证者投票（对齐 opencode 2.8.0 的 `check_voting`）：1–5 个验证者**并行**检查，
@@ -794,6 +799,9 @@ function sinkVerificationModel(steps: StepDef[], model: ModelRef | undefined): v
 function callPointKeyWarning(callId: string, key: string, subName: string): string {
   const head = (what: string) => `调用点 \`${callId}\` 的 \`${key}\` 不生效：${what}`;
   switch (key) {
+    case "check_command":
+    case "check_command_timeout":
+      return head(`请把程序验证配置写在子工作流 ${subName} 内需要验收的普通步骤上。`);
     case "check":
     case "check_voting":
     case "check_model":
@@ -900,7 +908,7 @@ export interface HistoryEntry {
  * 区间起点必须是该步的**首条**事件：取末条事件时，最后一步只剩 `complete` 与
  * `endTs` 之间几毫秒，报告会显示 `耗时 0s`。
  *
- * 重试次数 = `max(fail_counts[step], 该步 verdict_failed 条数)`：
+ * 重试次数 = `max(fail_counts[step], 该步 verdict_failed 与 program_failed 合计条数)`：
  * 通过时 `clearFailCount` 会把该步计数清零、恢复暂停时也会清零，所以单看
  * `fail_counts` 会把「先失败几次再通过」记成 0 轮 —— 必须同时从 history 兜底。
  */
@@ -928,7 +936,7 @@ export function stepStats(
     const t = new Date(h.ts).getTime();
     if (!Number.isFinite(t)) continue;
     if (step !== current) { close(t); current = step; firstTs = t; }
-    if (h.event === "verdict_failed") ensure(step).failed += 1;
+    if (h.event === "verdict_failed" || h.event === "program_failed") ensure(step).failed += 1;
   }
   close(endTs);
   return [...acc.entries()]
@@ -979,6 +987,8 @@ export interface InstanceState {
   pause_reason?: PauseReason;
   /** 本轮 DO 是否已交卷（引擎观测到的事实） */
   do_submitted: boolean;
+  /** 当轮程序执行事实，独立于验证者票数。 */
+  program?: { runId: string; status: "running" | ProgramResult["kind"]; argv: string[] };
   owner_session?: string;
   /**
    * 属主运行时与心跳（原始事实，落盘）。心跳只在「有运行时在推进」时刷新：
@@ -1290,12 +1300,11 @@ export function lintWorkflow(steps: StepDef[], manual: Set<string>, autoReset = 
       }
     }
   }
-  // 无对抗性检查的步骤（无 `check` 也无 `check_voting`）**跳过对抗性验证**（与 opencode 对齐）：
+  // 缺少程序验证、独立验证和审查门的步骤，交卷后直接推进。
   //   · 非 manual 步 → DO 完成后直接进入下一步，不会被独立验证 —— 作者必须知道（告警）；
   //   · manual 步 → 纯人工审查是**刻意的默认**，不是问题（不告警）。
-  // 通用兜底配方已随本语义退役（见 verify.ts buildCheckPrompt），文案不得再提它。
   for (const s of steps) {
-    if (!stepHasVerification(s) && !manual.has(s.id)) {
+    if (!s.check_command && !stepHasVerification(s) && !manual.has(s.id)) {
       warnings.push(`步骤 \`${s.id}\` 未配置对抗性检查（无 \`check\`/\`check_voting\`），DO 完成后直接进入下一步，不会被独立验证。`);
     }
   }
@@ -1464,7 +1473,7 @@ export function createEngine(projectDir: string, ports: EnginePorts, runtime: Ru
 
   /** 这个实例当前是否需要一个属主（决定心跳是否继续）。 */
   function needsOwner(s: InstanceState): boolean {
-    return s.active && !s.paused && (!s.do_submitted || s.delegations.length > 0);
+    return s.active && !s.paused && (!s.do_submitted || s.program?.status === "running" || s.delegations.length > 0);
   }
 
   /**
@@ -1680,7 +1689,7 @@ export function createEngine(projectDir: string, ports: EnginePorts, runtime: Ru
 
   // ─── 工作流加载与校验（坏文件 fail-fast 说人话）────────────────────────────
 
-  const KNOWN_STEP_KEYS = new Set(["id", "desc", "do", "check", "check_voting", "check_model", "input", "output", "on_pass", "on_fail", "max_fail_count", "reset"]);
+  const KNOWN_STEP_KEYS = new Set(["id", "desc", "do", "check", "check_command", "check_command_timeout", "check_voting", "check_model", "input", "output", "on_pass", "on_fail", "max_fail_count", "reset"]);
   /**
    * 调用点**接受**的键（其余走 {@link callPointKeyWarning} 逐键告警 + 指路）。
    * 前六个是必填（与普通步骤同一条硬规则，照抄 opencode/claude 的加载器顺序）；
@@ -1786,6 +1795,7 @@ export function createEngine(projectDir: string, ports: EnginePorts, runtime: Ru
       + `子工作流按调用点**就地展开**（同一个子工作流被多个调用点引用会重复展开），请缩减调用点数量或子工作流规模。`;
     let raw: string | undefined;
     let usedPath: string | undefined;
+    let externalLink = false;
     if (sourceFile !== undefined) {
       // 路径入口的唯一目标就是**这个文件**：直接读它，不参与按名字的来源解析。
       try {
@@ -1796,9 +1806,17 @@ export function createEngine(projectDir: string, ports: EnginePorts, runtime: Ru
         return { def: null, problems, warnings };
       }
     } else {
+      if (headless && (/[\\/]/.test(name) || name === ".." || name === ".")) {
+        return { def: null, problems: ["无头运行请填写用户级或内置工作流的名字，路径仅用于诊断。"], warnings };
+      }
       for (const p of workflowPaths(name)) {
         try {
-          if (fs.statSync(p).isFile()) { raw = fs.readFileSync(p, "utf-8"); usedPath = p; break; }
+          if (!fs.statSync(p).isFile()) continue;
+          const file = headless ? fs.realpathSync(p) : p;
+          externalLink = headless && !insideDir(file, fs.realpathSync(globalWorkflowsDirOf()));
+          raw = fs.readFileSync(file, "utf-8");
+          usedPath = p;
+          break;
         } catch {}
       }
       if (raw === undefined) {
@@ -2000,7 +2018,16 @@ export function createEngine(projectDir: string, ports: EnginePorts, runtime: Ru
       if (typeof s.do !== "string" || s.do.trim() === "") {
         problems.push(`步骤 \`${s.id}\` 缺少 \`do\`（必填：主会话执行的指令；缺失、非字符串或空串都不接受）。要把这一步委托给另一个工作流，用 \`workflow: <工作流名>\` 代替 \`do:\`。`);
       }
-      // ── 对抗性检查：`check`（单验证者）与 `check_voting`（多验证者投票）二选一，都不写 = 免验证 ──
+      const command = s.check_command;
+      if (command !== undefined && (!Array.isArray(command) || !command.length
+        || command.some((arg: unknown) => typeof arg !== "string" || arg.includes("\0")) || !command[0].trim())) {
+        problems.push(`步骤 ${s.id} 的 check_command 需要非空字符串数组。第一项填程序名，其余项逐个填写参数，例如 ["npm", "test"]。`);
+      }
+      const timeout = s.check_command_timeout;
+      if (timeout !== undefined && (!command || !Number.isSafeInteger(timeout) || timeout < 1 || timeout > 2147483)) {
+        problems.push(`步骤 ${s.id} 的 check_command_timeout 需与 check_command 同写，填写 1 至 2147483 之间的整数秒，例如 600。`);
+      }
+      // ── 对抗性检查：`check`（单验证者）与 `check_voting`（多验证者投票）二选一，都不写 = 免独立验证 ──
       // 校验顺序照抄 opencode：**互斥优先于类型检查**——即使 check 类型写错，只要两字段都在就报
       // 互斥，不让配置错误被「check 非字符串」这类次要报错掩盖。
       const hasCheckKey = s.check !== undefined && s.check !== null;
@@ -2047,6 +2074,8 @@ export function createEngine(projectDir: string, ports: EnginePorts, runtime: Ru
           id: s.id,
           desc: typeof s.desc === "string" ? s.desc : undefined,
           do: typeof s.do === "string" ? s.do : undefined,
+          check_command: command,
+          check_command_timeout: timeout,
           check: typeof s.check === "string" ? s.check : undefined,
           input: typeof s.input === "string" ? s.input : undefined,
           output: typeof s.output === "string" ? s.output : undefined,
@@ -2236,10 +2265,14 @@ export function createEngine(projectDir: string, ports: EnginePorts, runtime: Ru
     // 无头会话里没有人类可以执行 `/ralphflow-continue`，实例会停在一个永远等不到确认的
     // 审查门上（画面上看起来像「卡住」，没有任何错误）。因此加载期就拒绝整份定义，
     // 让启动失败得响亮而不是运行到一半静默停摆。
+    // 用户级入口链接到目录外时，保留旧资产的加载行为，但不能借此执行项目提供的命令。
+    if (externalLink && steps.some(step => step.check_command)) {
+      return { def: null, problems: [`无头运行要求含程序验证的用户级工作流入口位于用户工作流目录内，请检查 ${usedPath} 的链接目标。`], warnings };
+    }
     if (headless && manualSet.size > 0) {
       problems.push(
         `工作流 \`${name}\` 声明了人工审查门（\`manual_step\`：${[...manualSet].map((m) => `\`${m}\``).join("、")}），但本次是无头运行：没有会话能执行 \`/ralphflow-continue\` 放行它。`
-        + `无头运行只接受没有审查门的工作流：请删掉顶层 \`manual_step\`，让每一步由独立验证者的判定自动推进；需要人工审查的工作流放到交互式会话里运行。`,
+        + `无头运行只接受没有审查门的工作流：请删掉顶层 \`manual_step\`，让每一步按验证结果自动推进；需要人工审查的工作流放到交互式会话里运行。`,
       );
       return { def: null, problems, warnings };
     }
@@ -2613,7 +2646,13 @@ export function createEngine(projectDir: string, ports: EnginePorts, runtime: Ru
    * （design §12.1 精修后的机械判据）。
    */
   function atOpenGate(wf: WorkflowDef, state: InstanceState, step: StepDef): boolean {
-    return isGate(wf, step) && (!stepHasVerification(step) || allPassedVerified(state, step));
+    return isGate(wf, step) && checksPassed(state, step);
+  }
+
+  function checksPassed(state: InstanceState, step: StepDef): boolean {
+    if (state.program?.status === "running") return false;
+    if (step.check_command && state.program?.status !== "passed") return false;
+    return !stepHasVerification(step) || allPassedVerified(state, step);
   }
 
   /**
@@ -2641,18 +2680,26 @@ export function createEngine(projectDir: string, ports: EnginePorts, runtime: Ru
    * 而 `delegations` 被清空又会让 continue 误以为「没有验证在跑」。
    */
   function reopenGate(state: InstanceState, instId: string, step: StepDef, reason: string): void {
-    if (state.delegations.length > 0) {
+    if (state.program?.status === "running" || state.delegations.length > 0) {
       // 只中止本实例的验证者（投票时是**全部** N 笔）；引擎随后重新委派，语义等价于「上一轮作废」
       abortInstance(instId);
       log("info", "gate_reopen_abort_inflight", { instId, count: state.delegations.length });
     }
     state.do_submitted = false;
+    delete state.program;
     state.verdicts = [];
     state.delegations = [];
     state.last_submit_summary = undefined;
     pushHistory(state, "gate_reopened", reason, step.id);
     logEvent(instId, "info", "gate_reopened", { step: step.id, reason });
     writeState(state, instId);
+  }
+
+  function programInstructions(wf: WorkflowDef, step: StepDef): string {
+    const stages = ["程序验证"];
+    if (stepHasVerification(step)) stages.push("独立验证");
+    if (isGate(wf, step)) stages.push("审查门");
+    return `完成本步后调用 \`ralphflow_submit\` 交卷。验收顺序为 ${stages.join(" → ")}，全部通过后推进。`;
   }
 
   // ─── 交卷与验证（三时刻①②）────────────────────────────────────────────────
@@ -2712,6 +2759,11 @@ export function createEngine(projectDir: string, ports: EnginePorts, runtime: Ru
       "读本步声明的输入；重置后从这里恢复需求与决定。输入里的完成声明是记录，以产出与证据为准。",
       "",
       ...(assetRef ? [assetRef, ""] : []),
+      ...(step.check_command ? [
+        `## 程序验证（供自查）`,
+        `交卷后，引擎在项目根执行程序验证：${JSON.stringify(step.check_command)}。`,
+        "",
+      ] : []),
       ...(hasCheck ? [
         "## 本步验收依据（供自查）",
         ...(voters > 0 ? step.check_voting!.map((v, i) => `${i + 1}. ${v.check.trim()}`) : [step.check!.trim()]),
@@ -2820,6 +2872,33 @@ export function createEngine(projectDir: string, ports: EnginePorts, runtime: Ru
     );
     advance(instId, state, wf, step);
     return false;
+  }
+
+  async function launchProgram(instId: string, state: InstanceState, wf: WorkflowDef, step: StepDef): Promise<void> {
+    const argv = step.check_command!;
+    const runId = randomUUID();
+    const startedAt = Date.now();
+    state.program = { runId, status: "running", argv };
+    stampOwner(state);
+    startDriving(instId);
+    pushHistory(state, "program_start", JSON.stringify(argv), step.id);
+    writeState(state, instId);
+    const controller = new AbortController();
+    addAbort(instId, controller);
+    const result = await runProgram(argv, projectDir, controller.signal, step.check_command_timeout);
+    dropAbort(instId, controller);
+    if (controller.signal.aborted) return;
+    const fresh = readState(instId);
+    if (!fresh?.active || fresh.paused || !fresh.do_submitted || fresh.current_step !== step.id
+      || fresh.program?.runId !== runId || fresh.program.status !== "running") return;
+    fresh.program.status = result.kind;
+    pushHistory(fresh, `program_${result.kind}`, result.reason.slice(0, 300), step.id);
+    logEvent(instId, "info", `program_${result.kind}`, { step: step.id, ms: Date.now() - startedAt });
+    if (result.kind === "passed" && stepHasVerification(step)) {
+      await launchVerification(instId, fresh, wf, step);
+      return;
+    }
+    applyRoundOutcome(instId, fresh, wf, step, result, startedAt);
   }
 
   /** 发起本步的验证；单 check 与投票均只允许一次基础设施自动重试。 */
@@ -3174,7 +3253,7 @@ export function createEngine(projectDir: string, ports: EnginePorts, runtime: Ru
         state.pause_reason = "max_failures";
         logPause(instId, state, "max_failures", { failedTimes, max });
         writeState(state, instId);
-        notify(state, `⏸ 步骤 \`${step.id}\` 连续 ${failedTimes} 轮未通过（上限 ${max}），已暂停等你定夺。\n\n验证者的意见：\n${reason}\n\n处理后可运行 \`/ralphflow-continue\` 重新验证，或 \`/ralphflow-cancel\` 结束。`, `⏸ 步骤 ${step.id} 连续 ${failedTimes} 轮未通过，已暂停等你定夺`);
+        notify(state, `⏸ 步骤 \`${step.id}\` 连续 ${failedTimes} 轮未通过（上限 ${max}），已暂停等你定夺。\n\n${state.program?.status === "failed" ? "程序验证反馈" : "验证者的意见"}：\n${reason}\n\n处理后可运行 \`/ralphflow-continue\` 重新验证，或 \`/ralphflow-cancel\` 结束。`, `⏸ 步骤 ${step.id} 连续 ${failedTimes} 轮未通过，已暂停等你定夺`);
         return;
       }
       // 返工：按 **on_fail** 回退（design §4「按 on_fail 回退」）。on_fail 缺省指自身。
@@ -3191,6 +3270,7 @@ export function createEngine(projectDir: string, ports: EnginePorts, runtime: Ru
         return;
       }
       state.do_submitted = false;
+      delete state.program;
       state.verdicts = [];
       state.delegations = [];
       // 返工理由一律进轨迹（**两条路径都写**）：交接稿的「最近 3 轮未完成的原因」从这里取，
@@ -3210,11 +3290,11 @@ export function createEngine(projectDir: string, ports: EnginePorts, runtime: Ru
     clearFailCount(state, step.id);
     // 该步验证通过 = 这一轮循环了结：按轮重置的自报未完成计数一并清零（下次进来从 0 起算）。
     clearIncompleteCount(state, step.id);
-    if (isGate(wf, step) && allPassedVerified(state, step)) {
+    if (atOpenGate(wf, state, step)) {
       // 审查门打开（有 check：验证通过后停门等放行）
       logEvent(instId, "info", "gate_opened", { step: step.id, kind: "verified", ms: Date.now() - startedAt });
       writeState(state, instId);
-      notify(state, `🙋 步骤 \`${step.id}\` 已通过独立验证，停在审查门等你放行。\n\n确认无误运行 \`/ralphflow-continue\` 进入下一步；需要修改就直接说明，改完重新交卷会再次验证。`, `🙋 步骤 ${step.id} 已通过验证，停在审查门等你放行`);
+      notify(state, `🙋 步骤 \`${step.id}\` 已通过${stepHasVerification(step) ? "独立验证" : "程序验证"}，停在审查门等你放行。\n\n确认无误运行 \`/ralphflow-continue\` 进入下一步；需要修改就直接说明，改完重新交卷会再次验证。`, `🙋 步骤 ${step.id} 已通过验证，停在审查门等你放行`);
       return;
     }
     writeState(state, instId);
@@ -3246,6 +3326,7 @@ export function createEngine(projectDir: string, ports: EnginePorts, runtime: Ru
     }
     state.current_step = next.id;
     state.do_submitted = false;
+    delete state.program;
     state.verdicts = [];
     state.delegations = [];
     state.last_submit_summary = undefined;
@@ -3261,7 +3342,9 @@ export function createEngine(projectDir: string, ports: EnginePorts, runtime: Ru
     writeState(state, instId);
     // 播报必须诚实：下一步没有检查依据时不得宣称「会自动进入独立验证」（有检查依据的分支逐字不变）
     // reset 门（`reset: true`）在**这里**生效：先整段替换可见面，再投递本步 DO。
-    deliverStepDo(state, instId, wf, next, stepHasVerification(next)
+    deliverStepDo(state, instId, wf, next, next.check_command
+      ? `▶️ 步骤 ${next.id} 开始执行，交卷后先执行程序验证。`
+      : stepHasVerification(next)
       ? (voterCountOf(next) > 0
         ? `▶️ 步骤 ${next.id} 开始执行${next.desc ? `：${next.desc}` : ""}（完成后会自动进入 ${voterCountOf(next)} 个验证者的并行验证）`
         : `▶️ 步骤 ${next.id} 开始执行${next.desc ? `：${next.desc}` : ""}（完成后会自动进入独立验证）`)
@@ -3274,6 +3357,7 @@ export function createEngine(projectDir: string, ports: EnginePorts, runtime: Ru
     state.paused = false;
     state.pause_reason = undefined;
     state.do_submitted = false;
+    delete state.program;
     // 执行日志：必须在销毁实例目录**之前**落（destroyInstance 会归档日志副本并发 destroy 事件）
     logEvent(instId, "info", "complete", { workflow: wf.name });
     // 报告用**内存里的 state** 渲染（含刚落账的 complete 事件），落盘再删纯属浪费；
@@ -3495,7 +3579,9 @@ export function createEngine(projectDir: string, ports: EnginePorts, runtime: Ru
     const rel = artifactsDisplayDirOf(instId);
     const hasCheck = stepHasVerification(step);
     const voters = voterCountOf(step);
-    const contract = hasCheck
+    const contract = step.check_command
+      ? programInstructions(wf, step)
+      : hasCheck
       ? (voters > 0
         ? `本步完成后调用 \`ralphflow_submit\` 交卷；交卷后 ${voters} 个独立验证者并行取证判定，全过才放行。`
         : "本步完成后调用 `ralphflow_submit` 交卷；交卷后由独立验证者取证判定。")
@@ -3968,7 +4054,7 @@ export function createEngine(projectDir: string, ports: EnginePorts, runtime: Ru
       "",
       // 诚实标注：首步没有检查依据时**不得预告一次不会发生的独立验证**（与 doPrompt / advance 播报同一口径）。
       // 有 check 的分支与改造前**逐字相同**（回归基线）。
-      stepHasVerification(first)
+      first.check_command ? programInstructions(wf, first) : stepHasVerification(first)
         ? (voterCountOf(first) > 0
           ? `接下来：模型执行本步 → 交卷 → **${voterCountOf(first)} 个独立验证者**（独立会话，看不到本对话）并行取证判定，**全过才放行** → 通过则推进，不通过自动返工。`
           : "接下来：模型执行本步 → 交卷 → **独立验证者**（独立会话，看不到本对话）取证判定 → 通过则推进，不通过自动返工。")
@@ -4064,6 +4150,11 @@ export function createEngine(projectDir: string, ports: EnginePorts, runtime: Ru
     // 未完成项非空 = 本轮进度记录，**不是**完成声明：不设 do_submitted、不委派验证者、不占返工预算。
     // 这一条是「没做完就先交卷」的机械闸门：模型自己知道还剩什么，把它的自述变成引擎可执行的判断。
     const remaining = normalizeUnfinished(unfinished);
+    if (remaining.length > 0 && state.do_submitted && state.program && isGate(wf, step)) {
+      reopenGate(state, instId, step, "审查门上报告未完成");
+      stampOwner(state);
+      startDriving(instId);
+    }
     if (!state.do_submitted && remaining.length > 0) {
       // 唯一计数来源：模型自报未完成（CHECK 判定失败走 fail_counts，两条线互不干扰）。
       const rounds = bumpIncompleteCount(state, step.id);
@@ -4086,6 +4177,7 @@ export function createEngine(projectDir: string, ports: EnginePorts, runtime: Ru
       };
     }
 
+    const resubmitted = state.do_submitted;
     const text = (summary ?? noteTextFor(sessionId) ?? "").slice(-4000).trim();
     if (state.do_submitted) {
       // 本步已交卷。区分「门上改稿重交」与「重复交卷」：
@@ -4093,7 +4185,7 @@ export function createEngine(projectDir: string, ports: EnginePorts, runtime: Ru
       //   b) 门开着但验证还在飞 → 抢先重交：同样打回（reopenGate 会中止在飞委派）。
       //   c) 判定已落地且非门 → 是不必要的重复调用，明确告知模型（不再静默丢弃）。
       const gateOpen = atOpenGate(wf, state, step);
-      const gatePending = isGate(wf, step) && state.delegations.length > 0;
+      const gatePending = isGate(wf, step) && (state.delegations.length > 0 || state.program?.status === "running");
       if (!gateOpen && !gatePending) {
         return {
           ok: false,
@@ -4114,41 +4206,27 @@ export function createEngine(projectDir: string, ports: EnginePorts, runtime: Ru
         };
       }
       reopenGate(state, instId, step, "审查门上重新交卷（改稿）");
-      state.do_submitted = true;
-      state.last_submit_summary = text;
-      pushHistory(state, "do_submitted", undefined, step.id);
-    logEvent(instId, "info", "do_submitted", { step: step.id });
-      // 无对抗性检查的步骤：不委派验证者，按定义声明（停门 / 直接推进）；skipVerification 内落盘
-      if (!stepHasVerification(step)) {
-        const atGate = skipVerification(instId, state, wf, step);
-        return {
-          ok: true,
-          text: atGate
-            ? `⏭ 已受理重新交卷：步骤 \`${step.id}\` 未配置 \`check\`/\`check_voting\`，已跳过对抗性验证（纯人工审查），仍停在审查门等你放行。`
-            : `⏭ 已受理重新交卷：步骤 \`${step.id}\` 未配置 \`check\`/\`check_voting\`，已跳过对抗性验证，直接推进。`,
-        };
-      }
-      writeState(state, instId);
-      void launchVerification(instId, state, wf, step);
-      return { ok: true, text: "🔍 已受理重新交卷，本轮结束；不要重复交卷。" };
     }
-
     state.do_submitted = true;
     state.last_submit_summary = text;
     pushHistory(state, "do_submitted", undefined, step.id);
     logEvent(instId, "info", "do_submitted", { step: step.id });
+    const receipt = resubmitted ? "已受理重新交卷" : "交卷已受理";
+    if (step.check_command) {
+      void launchProgram(instId, state, wf, step);
+      return { ok: true, text: `🔍 ${receipt}，正在执行程序验证，本轮结束。` };
+    }
     if (!stepHasVerification(step)) {
       const atGate = skipVerification(instId, state, wf, step);
       return {
         ok: true,
-        text: atGate
-          ? `⏭ 交卷已受理：步骤 \`${step.id}\` 未配置 \`check\`/\`check_voting\`，已跳过对抗性验证（纯人工审查），停在审查门等你放行。`
-          : `⏭ 交卷已受理：步骤 \`${step.id}\` 未配置 \`check\`/\`check_voting\`，已跳过对抗性验证，直接进入下一步。`,
+        text: `⏭ ${receipt}：步骤 \`${step.id}\` 未配置 \`check\`/\`check_voting\`，已跳过对抗性验证${atGate
+          ? "（纯人工审查），" + (resubmitted ? "仍" : "") + "停在审查门等你放行。" : "，直接进入下一步。"}`,
       };
     }
     writeState(state, instId);
     void launchVerification(instId, state, wf, step);
-    return { ok: true, text: "🔍 交卷已受理，本轮结束；不要重复交卷。" };
+    return { ok: true, text: `🔍 ${receipt}，本轮结束；不要重复交卷。` };
   }
 
   // ─── 交卷上下文捕获（**只**服务审查门重交去重；不落盘、不触发任何状态迁移）──────
@@ -4230,7 +4308,7 @@ export function createEngine(projectDir: string, ports: EnginePorts, runtime: Ru
    * 必须说清，否则它会误以为交卷后会启动验证者。
    */
   function verificationNoteOf(wf: WorkflowDef, step: StepDef): string {
-    if (stepHasVerification(step)) return "";
+    if (step.check_command || stepHasVerification(step)) return "";
     return `\n\n## 验证方式\n本步不配置对抗性检查：${isGate(wf, step) ? "交卷后停在审查门等用户放行（跳过对抗性验证）。" : "交卷后跳过对抗性验证。"}`;
   }
 
@@ -4407,7 +4485,9 @@ export function createEngine(projectDir: string, ports: EnginePorts, runtime: Ru
       // （照抄 opencode §5.3「continue 把 infra_failed 重置为 pending，passed 不动」）。
       // 其它情形（max_failures / no_submit / 非投票步）保持原语义：清空判定重新验证。
       // `host_restarted` 与 `check_infra` 同形：已通过的票是盘上的事实，保留；只重跑没出终态的票。
-      const resumeVoting = voterCountOf(step) > 0 && (reason === "check_infra" || reason === "host_restarted") && state.do_submitted;
+      const resumeRound = state.do_submitted && (reason === "check_infra" || reason === "host_restarted");
+      if (!resumeRound || state.program?.status !== "passed") delete state.program;
+      const resumeVoting = resumeRound && voterCountOf(step) > 0;
       const keptVerdicts = resumeVoting
         ? state.verdicts.filter((v) => verdictBelongsToStep(v, step.id) && v.status === "passed")
         : [];
@@ -4424,6 +4504,10 @@ export function createEngine(projectDir: string, ports: EnginePorts, runtime: Ru
       clearFailCount(state, state.current_step);
       pushHistory(state, "resume", `from=${reason}`);
       logEvent(instId, "info", "resume", { step: state.current_step, from: reason });
+      if (state.do_submitted && step.check_command && !state.program) {
+        void launchProgram(instId, state, wf, step);
+        return { ok: true, text: `▶️ 步骤 ${step.id} 已恢复，正在执行程序验证。` };
+      }
       writeState(state, instId);
       if (state.do_submitted) {
         // 无对抗性检查的步骤从不委派验证者（否则会为一步「作者已声明免验证」的步骤凭空造出判定）
@@ -4477,12 +4561,17 @@ export function createEngine(projectDir: string, ports: EnginePorts, runtime: Ru
       return { ok: true, text: `🔍 步骤 \`${step.id}\` 的验证属主已失联（那个运行时已经不在了），判定不可能回来 —— 已按孤儿兜底并**重新委派**独立验证者。` };
     }
 
-    // ③ 放行判据（design §12.1 精修后的两支，机械可判）：
-    //    有检查依据 → 判定齐 ∧ 全 passed ∧ 归属本步；
-    //    无检查依据 → **工作流定义已声明本步免验证**（`stepHasVerification` 只读 StepDef，执行者无法影响）。
-    //    （审查门 / 普通步共用这一条：免验证的普通步在交卷时已直接推进，走到这里的是门。）
-    if (allPassedVerified(state, step) || !stepHasVerification(step)) {
-      const byDefinition = !stepHasVerification(step);
+    if (state.program?.status === "running") {
+      return { ok: false, text: "程序验证进行中。用 `/ralphflow-status` 查看进度，或用 `/ralphflow-cancel` 取消实例。" };
+    }
+    if (step.check_command && !state.program) {
+      if (!state.do_submitted) return { ok: false, text: "请先完成本步并交卷，程序验证通过后才能推进。" };
+      void launchProgram(instId, state, wf, step);
+      return { ok: true, text: "本轮尚未执行程序验证，正在验证。" };
+    }
+    if (checksPassed(state, step)) {
+      const byDefinition = !stepHasVerification(step) && !state.program;
+      const programOnly = !stepHasVerification(step) && !!state.program;
       if (byDefinition) noteCheckSkipped(instId, state, step);
       if (isGate(wf, step)) {
         pushHistory(state, "gate_released", undefined, step.id);
@@ -4503,7 +4592,7 @@ export function createEngine(projectDir: string, ports: EnginePorts, runtime: Ru
         ok: true,
         text: (byDefinition
           ? `⏭ 步骤 \`${step.id}\` 未配置 \`check\`/\`check_voting\`（定义已声明免验证），已跳过对抗性验证并推进。`
-          : `✅ 步骤 \`${step.id}\` 判定通过，已推进。`) + deferredNote,
+          : `✅ 步骤 \`${step.id}\` ${programOnly ? "程序验证" : "判定"}通过，已推进。`) + deferredNote,
       };
     }
 
@@ -4714,6 +4803,7 @@ export function createEngine(projectDir: string, ports: EnginePorts, runtime: Ru
     state.verdicts = [];
     state.current_step = target.id;
     state.do_submitted = false;
+    delete state.program;
     state.last_submit_summary = undefined;
     // 暂停与失败计数一并清：回退 = 换方向，旧方向的暂停理由与失败史都不再适用
     // （审查门没有标记要清：它是 `manual_step` 现算的，静态展开后没有栈帧）。
@@ -4872,7 +4962,7 @@ export function createEngine(projectDir: string, ports: EnginePorts, runtime: Ru
   function renderInstance(info: InstanceInfo, sessionId?: string): string {
     const { id, state } = info;
     const facts = [
-      state.active ? (state.paused ? (state.pause_reason === "host_restarted" ? "⏸ 已中断（属主运行时失联）" : `⏸ 暂停（${pauseLabel(state.pause_reason)}）`) : state.delegations.length > 0 ? "🔍 验证中" : state.do_submitted ? "🙋 待放行" : "▶️ 执行中") : "✅ 已结束",
+      state.active ? (state.paused ? (state.pause_reason === "host_restarted" ? "⏸ 已中断（属主运行时失联）" : `⏸ 暂停（${pauseLabel(state.pause_reason)}）`) : state.program?.status === "running" ? "程序验证中" : state.delegations.length > 0 ? "🔍 验证中" : state.do_submitted ? "🙋 待放行" : "▶️ 执行中") : "✅ 已结束",
       `工作流 \`${state.workflow_name}\``,
       `步骤 \`${state.current_step}\``,
       `返工 ${state.fail_count} 轮`,
@@ -4887,6 +4977,10 @@ export function createEngine(projectDir: string, ports: EnginePorts, runtime: Ru
     // 传入本步有无对抗性检查（从 StepDef 现算，零新状态字段）：免验证的步骤不得宣称「会再次验证」。
     const wf = loadWorkflow(state.workflow_name).def;
     const step = wf ? stepOf(wf, state.current_step) : undefined;
+    if (state.program) {
+      const labels = { running: "进行中", passed: "通过", failed: "未通过", infra: "执行故障" };
+      lines.push(`程序验证（${labels[state.program.status]}）：${JSON.stringify(state.program.argv)}`);
+    }
     const hint = nextActionHint(state, id, step);
     if (hint) lines.push("", hint);
     // 多验证者投票的**每票进度**（对齐 opencode `/ralphflow-status` 的「验证进度」节）：
@@ -4923,6 +5017,7 @@ export function createEngine(projectDir: string, ports: EnginePorts, runtime: Ru
       if (s.pause_reason === "no_submit") return "**等你处理**：本步反复停下且没有动作，已暂停。先 `/ralphflow-continue` 恢复，再让它交卷；或 `/ralphflow-cancel` 结束。";
       return `**暂停中**（${pauseLabel(s.pause_reason)}）：处理后 \`/ralphflow-continue\` 恢复（基础设施问题不计失败）。`;
     }
+    if (s.program?.status === "running") return "程序验证中，完成后自动继续。可用 `/ralphflow-cancel` 取消实例。";
     if (s.delegations.length > 0) {
       // 心跳停了 = 属主没了：绝不显示成一个永远不会结束的「验证中」（读路径只如实说，不写状态）
       if (!ownerAlive(s)) {
@@ -4932,7 +5027,7 @@ export function createEngine(projectDir: string, ports: EnginePorts, runtime: Ru
     }
     if (s.do_submitted) {
       // 无检查依据的步骤（纯人工审查/免验证）：不得写「会再次验证」——本步没有独立验证
-      if (step && !stepHasVerification(step)) {
+      if (step && !stepHasVerification(step) && !s.program) {
         return "**等你放行**：本步未配置 `check` / `check_voting`（已**跳过对抗性验证**，纯人工审查）。确认无误运行 `/ralphflow-continue` 进入下一步；要修改就直接说明，改完重新交卷仍会停在这里。";
       }
       return "**等你放行**：确认无误运行 `/ralphflow-continue` 进入下一步；要修改就直接说明，改完重新交卷会再次验证。";
@@ -4944,6 +5039,7 @@ export function createEngine(projectDir: string, ports: EnginePorts, runtime: Ru
   function phaseLabel(s: InstanceState): string {
     if (!s.active) return "已结束";
     if (s.paused) return s.pause_reason === "host_restarted" ? "已中断（属主运行时失联）" : `暂停（${pauseLabel(s.pause_reason)}）`;
+    if (s.program?.status === "running") return "程序验证中";
     if (s.delegations.length > 0) return "验证中";
     if (s.do_submitted) return "待放行";
     return "执行中";
@@ -5085,6 +5181,7 @@ export function createEngine(projectDir: string, ports: EnginePorts, runtime: Ru
       const flags: string[] = [];
       if (!s.active) flags.push("已结束");
       else if (s.paused) flags.push(phaseLabel(s));
+      else if (s.program?.status === "running") flags.push("程序验证中");
       else if (s.delegations.length > 0) flags.push("验证中");
       else if (s.do_submitted) flags.push("待放行");
       else flags.push("执行中");
@@ -5124,7 +5221,7 @@ export function createEngine(projectDir: string, ports: EnginePorts, runtime: Ru
   /** `file` 是否位于 `dir` 之下（用于识别被无头模式忽略的项目级资产路径）。 */
   function insideDir(file: string, dir: string): boolean {
     const relative = path.relative(path.resolve(dir), path.resolve(file));
-    return relative !== "" && !relative.startsWith("..") && !path.isAbsolute(relative);
+    return relative !== "" && relative !== ".." && !relative.startsWith(".." + path.sep) && !path.isAbsolute(relative);
   }
 
   /**
@@ -5226,6 +5323,7 @@ export function createEngine(projectDir: string, ports: EnginePorts, runtime: Ru
           id: step.id,
           description: step.desc ?? "",
           do: step.do ?? "",
+          ...(step.check_command ? { command: JSON.stringify(step.check_command) } : {}),
           checks: step.check ? [step.check] : (step.check_voting ?? []).map((voter) => voter.check),
           input: step.input ?? "",
           output: step.output ?? "",
@@ -5334,6 +5432,7 @@ export function createEngine(projectDir: string, ports: EnginePorts, runtime: Ru
     const wf = loadWorkflow(state.workflow_name).def;
     const step = wf?.steps.find((s) => s.id === state.current_step);
     const stage = !state.active || !wf || !step ? "unavailable" : state.paused ? "paused" : pendingDoDelivery.has(id) ? "switching"
+      : state.program?.status === "running" ? "program"
       : state.delegations.length > 0 ? "verifying"
       : state.do_submitted && step && wf && atOpenGate(wf, state, step) ? "gate"
       : state.do_submitted ? "switching" : "executing";
@@ -5351,6 +5450,7 @@ export function createEngine(projectDir: string, ports: EnginePorts, runtime: Ru
     return { status: { id, workflow: state.workflow_name, task: state.user_task.slice(0, 2000), step: state.current_step,
       stage, hint, failures: state.fail_count, maxFailures: step?.max_fail_count ?? 0, updatedAt: state.updated_at, report: null,
       steps: (wf?.steps ?? []).map((s) => ({ id: s.id, description: s.desc ?? "", current: s.id === state.current_step, failures: failCountOf(state, s.id) })),
+      ...(state.program ? { program: { status: state.program.status, command: JSON.stringify(state.program.argv) } } : {}),
       votes, recent: state.history.slice(-5).map((h) => ({ step: h.step ?? "", event: h.event, detail: h.detail ?? "" })),
     }, error: statusErrors.get(id) ?? (!wf ? "工作流定义暂不可读取。" : !step ? "当前步骤已不在工作流定义中。" : null) };
   }

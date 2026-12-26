@@ -85,7 +85,7 @@
 | 工具 | 参数 | 功能 |
 |------|------|------|
 | `ralphflow_start` | `workflow`（必填）、`task`（必填） | 创建实例并返回第一步 DO |
-| `ralphflow_submit` | `summary`（可选）、`unfinished`（必填） | DO 交卷（只处理当前属主会话）。`unfinished` 为空 = 没有剩余事项，进入验证（完成由独立验证者判定）；非空 = 报进度（记 `submit_incomplete` 后不启动验证） |
+| `ralphflow_submit` | `summary`（可选）、`unfinished`（必填） | DO 交卷（只处理当前属主会话）。`unfinished` 为空 = 没有剩余事项，依次执行已配置的程序验证和独立验证；非空 = 报进度（记 `submit_incomplete` 后不启动验证） |
 | `ralphflow_continue` | `instance`（可选，可前缀） | 放行审查门 / 恢复暂停 / 接管；必要时重新委派验证 |
 | `ralphflow_status` | `instance`（可选） | 单实例详情或活跃实例概览 |
 | `ralphflow_list` | — | 可用工作流 + 活跃实例 |
@@ -135,6 +135,7 @@
 | `start` / `complete` / `cancelled` / `destroy` | 实例生命周期 |
 | `step_start` | 进入某步骤的 DO 阶段 |
 | `do_submitted` | 主会话调用 `ralphflow_submit` 交卷 |
+| `program_passed` / `program_failed` / `program_infra` | 程序验证通过、未通过或执行故障 |
 | `verify_start` | 引擎委派独立验证者 |
 | `verdict_passed` / `verdict_failed` / `verdict_infra` | 单验证者判定落地 |
 | `voter_verdict` | 投票的一票判定落地 |

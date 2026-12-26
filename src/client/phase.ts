@@ -25,13 +25,17 @@ const CHECK_PASSED: PhaseChip = { label: "CHECK · 已通过", tone: "done" };
 export function flowPhaseChips(flow: WorkflowStatus): PhaseChip[] {
   const total = flow.votes.length;
   const returned = flow.votes.filter((vote) => vote.status === "passed" || vote.status === "failed" || vote.status === "infra").length;
+  const submitted: PhaseChip[] = [DO_SUBMITTED];
+  if (flow.program?.status === "passed") submitted.push({ label: "程序验证通过", tone: "done" });
   switch (flow.stage) {
     case "executing":
       return total > 0 ? [DO_RUNNING, CHECK_IDLE] : [DO_RUNNING];
+    case "program":
+      return [DO_SUBMITTED, { label: "程序验证中", tone: "run" }];
     case "verifying":
-      return [DO_SUBMITTED, total > 1 ? { ...CHECK_RUNNING, label: `CHECK · 验证中 ${returned}/${total}` } : CHECK_RUNNING];
+      return [...submitted, total > 1 ? { ...CHECK_RUNNING, label: `CHECK · 验证中 ${returned}/${total}` } : CHECK_RUNNING];
     case "gate":
-      return total > 0 ? [DO_SUBMITTED, CHECK_PASSED, { label: "等待你放行", tone: "wait" }] : [DO_SUBMITTED, { label: "等待你放行", tone: "wait" }];
+      return [...submitted, ...(total ? [CHECK_PASSED] : []), { label: "等待你放行", tone: "wait" }];
     // switching 既可能是「本步刚拿到 DO 投递」，也可能是「判定齐了正在推进」：
     // 只有票已存在才敢说 DO 已交卷，否则只说切换中。
     case "switching":
@@ -53,6 +57,7 @@ export function flowPhaseChips(flow: WorkflowStatus): PhaseChip[] {
 export function flowPanelStatus(flow: WorkflowStatus | null, current: boolean): string {
   if (!current || !flow) return "pending";
   switch (flow.stage) {
+    case "program":
     case "verifying": return "verifying";
     case "gate":
     case "paused": return "waiting";

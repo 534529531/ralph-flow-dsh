@@ -29,6 +29,7 @@ const VOTE_TONE: Readonly<Record<WorkflowStatus["votes"][number]["status"], stri
 
 const STAGE_TONE: Readonly<Record<WorkflowStatus["stage"], string>> = {
   executing: "run",
+  program: "run",
   verifying: "run",
   switching: "run",
   gate: "wait",
@@ -147,6 +148,13 @@ export function ActivityContent({ itemId, source }: ActivityContentProps) {
         </li>)}
       </ol>}
     </section>
+    {status.program && <section className="ra-section">
+      <h3 className="ra-label">程序验证</h3>
+      <div className="ra-vote">
+        <span className="ra-chip" data-tone={VOTE_TONE[status.program.status]}>{voteStatusLabels[status.program.status]}</span>
+        <code className="ra-vote-check">{status.program.command}</code>
+      </div>
+    </section>}
     <section className="ra-section">
       <h3 className="ra-label">实时验证投票</h3>
       {status.votes.length === 0 ? <p className="ra-note">尚无验证票。</p> : <ul className="ra-votes">

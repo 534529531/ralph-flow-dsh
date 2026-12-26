@@ -1,6 +1,6 @@
 import type { InvocationDescriptor, RemoteStream, TypertRemoteContribution } from "@deepseek-ai/dsh-typert-protocol";
 
-export type WorkflowStage = "executing" | "verifying" | "gate" | "paused" | "switching" | "done" | "cancelled" | "failed" | "unavailable";
+export type WorkflowStage = "executing" | "program" | "verifying" | "gate" | "paused" | "switching" | "done" | "cancelled" | "failed" | "unavailable";
 export interface WorkflowStatus {
   id: string;
   workflow: string;
@@ -13,6 +13,7 @@ export interface WorkflowStatus {
   updatedAt: string;
   report: string | null;
   steps: Array<{ id: string; description: string; current: boolean; failures: number }>;
+  program?: { command: string; status: "running" | "passed" | "failed" | "infra" };
   votes: Array<{ index: number; status: "pending" | "running" | "passed" | "failed" | "infra"; reason: string; check?: string }>;
   recent: Array<{ step: string; event: string; detail: string }>;
 }
@@ -21,7 +22,8 @@ export interface ViewerAssetStep {
   id: string;
   description: string;
   do: string;
-  /** 全部验收判据：单 `check` 一条；`check_voting` 每票一条（顺序即验证者序号）。 */
+  command?: string;
+  /** 独立验证的检查依据。投票时每票一条，按验证者序号排列。 */
   checks: string[];
   input: string;
   output: string;
@@ -82,6 +84,7 @@ function parseViewerAsset(value: unknown): ViewerAsset {
       const item = record(step);
       return {
         id: string(item.id), description: string(item.description), do: string(item.do),
+        ...(item.command === undefined ? {} : { command: string(item.command) }),
         checks: array(item.checks, string), input: string(item.input), output: string(item.output),
         onPass: string(item.onPass), onFail: string(item.onFail), manual: bool(item.manual),
       };
@@ -94,9 +97,13 @@ export function parseStatusFrame(value: unknown): StatusFrame {
   let status: WorkflowStatus | null = null;
   if (frame.status !== null) {
     const s = record(frame.status);
+    const program = s.program === undefined ? undefined : record(s.program);
     status = {
+      ...(program ? { program: {
+        command: string(program.command), status: choice(program.status, ["running", "passed", "failed", "infra"] as const),
+      } } : {}),
       id: string(s.id), workflow: string(s.workflow), task: string(s.task), step: string(s.step),
-      stage: choice(s.stage, ["executing", "verifying", "gate", "paused", "switching", "done", "cancelled", "failed", "unavailable"]),
+      stage: choice(s.stage, ["executing", "program", "verifying", "gate", "paused", "switching", "done", "cancelled", "failed", "unavailable"]),
       hint: string(s.hint), failures: count(s.failures), maxFailures: count(s.maxFailures), updatedAt: string(s.updatedAt),
       report: s.report === null ? null : string(s.report),
       steps: array(s.steps, (v) => { const x = record(v); return { id: string(x.id), description: string(x.description), current: bool(x.current), failures: count(x.failures) }; }),

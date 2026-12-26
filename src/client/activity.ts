@@ -32,6 +32,7 @@ export type ActivityItemStatus = SessionPanelActivityItem["status"];
  */
 export const ACTIVITY_STATUS_BY_STAGE: Readonly<Record<WorkflowStage, ActivityItemStatus>> = {
   executing: "running",
+  program: "running",
   verifying: "running",
   switching: "running",
   gate: "attention",
@@ -48,6 +49,7 @@ export function activityStatusOf(stage: WorkflowStage): ActivityItemStatus {
 
 export const stageLabels: Readonly<Record<WorkflowStage, string>> = {
   executing: "执行中",
+  program: "程序验证中",
   verifying: "独立验证中",
   switching: "切换步骤中",
   gate: "等待你放行",

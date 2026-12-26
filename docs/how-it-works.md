@@ -14,7 +14,13 @@ flowchart TD
     State --> DoPrompt["投递 DO 提示词（第一步由 start 工具返回，后续由引擎注入）"]
     DoPrompt --> AI["主会话执行任务"]
     AI --> Submit["调用 ralphflow_submit 交卷"]
-    Submit --> HasCheck{"步骤配了<br/>check / check_voting？"}
+    Submit -->|"正式交卷"| Program{"配置 check_command？"}
+    Program -->|"是"| Run["在项目根执行程序验证"]
+    Run -->|"非零退出"| Fail
+    Run -->|"执行故障"| ProgramPause["暂停，不计失败"]
+    ProgramPause -->|"continue"| Run
+    Run -->|"退出码 0"| HasCheck
+    Program -->|"否"| HasCheck{"步骤配了<br/>check / check_voting？"}
     HasCheck -->|"否"| Manual2{"在 manual_step 列表？"}
     HasCheck -->|"是"| Check["委派独立验证者会话"]
     Check --> Verdict{"判定"}
@@ -36,7 +42,7 @@ flowchart TD
     Pause -->|"continue"| DoPrompt
 ```
 
-普通步骤的验证是**自动**的：交卷后引擎自动拉起验证者，模型不需要调用 `ralphflow_continue`。`ralphflow_continue` 只用于批准审查门、恢复暂停、接管实例。
+普通步骤的验证是**自动**的：交卷后引擎依次执行已配置的程序验证和独立验证，模型不需要调用 `ralphflow_continue`。`ralphflow_continue` 只用于批准审查门、恢复暂停、接管实例。
 
 **暂停 = 点发送键旁的方块**：宿主取消当前回合（`turn/end { kind:"aborted", reason:{kind:"user"} }`），引擎把实例转为 `paused(user_stop)`。已交卷 / 验证中 / 停在审查门时点停止只是结束聊天回合，不会打断验证。
 
@@ -51,6 +57,8 @@ flowchart TD
 3. 完成后**调用 `ralphflow_submit` 工具**交卷——工具调用是事实，工具结果带 `concludesTurn` 由机器结束回合。**不再对模型自由文本做正则匹配。** 交卷必须回答 `unfinished`（本轮结束时还没完成的事项，逐条写）：**空数组表示没有剩余事项**，非空则是**报进度**：只记一条 `submit_incomplete`、**不委派验证者、不占返工预算**，引擎把清单还给模型让它接着做。是否完成由独立验证者判定，不由这个数组宣布。这一条把「没做完就先交卷」挡在验证之前——模型自己知道还剩什么，闸门只负责不给它烧验证者的机会。
 4. 回合收尾检查：`agent/turn-stopping`（dsh 原生、serial、可 await，等价于 claude/opencode 的 Stop hook）在回合关闭前检查「有活跃实例 / 本步未交卷 / 无在飞委派」，是则提醒（走 `agent.followup`，落在**下一回合**：本回合正常收尾，**一轮 = 一个回合**；用 `steer` 会把正在收尾的回合续上，一轮就跨好几个回合）：还有没完成的事项就逐条写进 `unfinished`；没有就留空交卷，是否完成由独立验证者判定；需要用户决定就调用 `ask_user_question`。**有工具调用的提醒不累计**：连续 2 次空回合（提醒之间没有任何工具调用）到第 3 次才暂停（`no_submit`）等你。**只按连续空回合暂停，没有累计总预算**：一直在动工具的循环不设天花板，单次停顿也不会因为“历史提醒多”被立刻暂停。上一轮记了进度（`unfinished` 非空）时，提醒改成「接着做上一轮记下的 N 项」，不再问一遍「做完了吗」。**提醒自带一张步骤卡**（任务 / 输入 / 要做什么 / 产出目录 / 交付物 / 自查依据 / 回退原因），并把上一轮 `unfinished` 的**条目原文**逐条列出——长上下文被压缩后，模型仍能接着做，而不是只看到「还有 N 项」。**交卷本身不算「在干活」**：只交卷不动手的回合按空回合计，催促上限照常生效。
 
+**程序验证**（配置 `check_command` 时）。引擎先执行[验证命令](custom-workflows.md#程序验证)，成功后继续本步验收。程序验证不参与投票。验证者故障时，本轮已通过的程序验证结果保留。
+
 **CHECK 阶段**（独立会话，仅本步有检查依据时）：
 
 1. 引擎按能力选择后端，拉起一个**全新会话**的验证者子代理。
@@ -59,7 +67,7 @@ flowchart TD
 4. 引擎处理判定：要么推进（`on_pass`），要么带失败理由返工（`on_fail`）。
 5. 进度播报（「验证者 i/N 通过 / 不通过」、判定结论、暂停/完成告知）**直接落在会话时间线上**（你马上看得到），但**不会唤醒本会话**——空闲的保持空闲，正在收尾的回合也不会被续上。只有「要模型干活」的指令（下一步 DO、要转达的话、交卷提醒）才唤醒驱动器。分类台账见 [投递分类台账](https://github.com/534529531/ralph-flow-dsh/blob/main/docs/v2/delivery-classification.md)。
 
-**跳过验证**：步骤不写 `check` / `check_voting` 时，交卷后直接按 `on_pass` 推进，不创建验证会话，轨迹与报告显示"跳过对抗性验证"。`manual_step` 列表里的这类步骤是纯人工审查（交卷即停）。
+**跳过独立验证**。省略 `check` 和 `check_voting` 的步骤不创建独立会话。若只配置程序验证，引擎仍要求程序通过。只有全部自动验证都省略时，交卷后才直接推进或停在审查门。
 
 ---
 
@@ -163,7 +171,9 @@ check_voting 条目 model  >  步骤 check_model  >  全局 adversarial_check.mo
 
 | 条件 | 引擎做什么 |
 |------|------------|
-| **定义已声明免验证**（`check` / `check_voting` 都不写） | 不委派验证者、不写判定：非门 → 交卷即按 `on_pass` 推进；门 → 交卷即停在门状态等 `continue` |
+| **定义已声明免验证**（`check_command`、`check`、`check_voting` 都不写） | 不委派验证者、不写判定：非门 → 交卷即按 `on_pass` 推进；门 → 交卷即停在门状态等 `continue` |
+| 程序验证进行中 | 等待本轮命令结束，禁止重复启动和提前放行 |
+| 程序验证通过 | 有独立验证时继续取证，否则按定义停门或推进 |
 | 判定齐且全 `passed` | 若当前步在工作流级 `manual_step` 列表里 → 停在门状态等 `continue`；否则按 `on_pass` 推进 |
 | 任一条 `failed` | 按 `on_fail` 回退，失败计数 +1；未达上限 → 恢复 DO 等待重做；达上限 → 暂停 |
 | 任一条 `infra` | 自动重试一次；仍故障则暂停（`check_infra`），**不烧失败计数** |
