@@ -1055,8 +1055,8 @@ export interface WorkflowEntry {
 export interface ToolResult {
   ok: boolean;
   text: string;
-  /** 程序结果落账或交给独立验证者时完成，独立验证仍由宿主异步跟进。 */
-  programHandoff?: Promise<void>;
+  /** 本次调用启动的验证，包含排队和自动重试。无头宿主等本轮结束后再退出。 */
+  verification?: Promise<void>;
 }
 
 /** reset 门的投递物：交接稿（模型可见）+ 给用户看的可见告知（随后被遮蔽，只留给 Chat 视图）。 */
@@ -2876,10 +2876,6 @@ export function createEngine(projectDir: string, ports: EnginePorts, runtime: Ru
     return false;
   }
 
-  function startProgram(instId: string, state: InstanceState, wf: WorkflowDef, step: StepDef, text: string): ToolResult {
-    return { ok: true, text, programHandoff: launchProgram(instId, state, wf, step) };
-  }
-
   async function launchProgram(instId: string, state: InstanceState, wf: WorkflowDef, step: StepDef): Promise<void> {
     const argv = step.check_command!;
     const runId = randomUUID();
@@ -2916,25 +2912,24 @@ export function createEngine(projectDir: string, ports: EnginePorts, runtime: Ru
     pushHistory(fresh, `program_${result.kind}`, result.reason.slice(0, 300), step.id);
     logEvent(instId, "info", `program_${result.kind}`, { step: step.id, ms: Date.now() - startedAt });
     if (result.kind === "passed" && stepHasVerification(step) && !allPassedVerified(fresh, step)) {
-      if (voterCountOf(step)) resumeVotingRound(instId, fresh, wf, step);
-      else void launchVerification(instId, fresh, wf, step);
+      if (voterCountOf(step)) await resumeVotingRound(instId, fresh, wf, step).verification;
+      else await launchVerification(instId, fresh, wf, step);
       return;
     }
     applyRoundOutcome(instId, fresh, wf, step, result, startedAt);
   }
 
   /** 同一轮保留已通过的票。新交卷没有判定，自然发起全部投票。 */
-  function resumeVotingRound(instId: string, state: InstanceState, wf: WorkflowDef, step: StepDef): number {
+  function resumeVotingRound(instId: string, state: InstanceState, wf: WorkflowDef, step: StepDef) {
     const passed = state.verdicts.filter(v => verdictBelongsToStep(v, step.id) && v.status === "passed");
     const pending = voterIndices(step).filter(i => !passed.some(v => v.check_index === i));
     if (pending.length) {
-      void launchVotingRound(instId, state, wf, step, pending, 1);
-    } else {
-      const votes = passed.map(v => ({ index: v.check_index, status: v.status, reason: v.reason }));
-      const reason = formatVotingPassReason(votes, step.check_voting ?? [], voterCountOf(step));
-      applyRoundOutcome(instId, state, wf, step, { kind: "passed", reason }, Date.now());
+      return { pending: pending.length, verification: launchVotingRound(instId, state, wf, step, pending, 1) };
     }
-    return pending.length;
+    const votes = passed.map(v => ({ index: v.check_index, status: v.status, reason: v.reason }));
+    const reason = formatVotingPassReason(votes, step.check_voting ?? [], voterCountOf(step));
+    applyRoundOutcome(instId, state, wf, step, { kind: "passed", reason }, Date.now());
+    return { pending: 0, verification: Promise.resolve() };
   }
 
   /** 发起本步的验证；单 check 与投票均只允许一次基础设施自动重试。 */
@@ -3039,7 +3034,7 @@ export function createEngine(projectDir: string, ports: EnginePorts, runtime: Ru
       // 移除这次故障判定，让只读状态显示新委派正在运行，而非已经返回故障。
       fresh.verdicts = fresh.verdicts.filter((v) => v !== verdict);
       writeState(fresh, instId);
-      void launchVerification(instId, fresh, wf, step, attempt + 1);
+      await launchVerification(instId, fresh, wf, step, attempt + 1);
       return;
     }
     // 单 check 就是「一轮一票」：整体结论 = 这张票的判定，直接套用共享的结论应用段
@@ -3162,7 +3157,8 @@ export function createEngine(projectDir: string, ports: EnginePorts, runtime: Ru
   async function aggregateVotingRound(
     instId: string, wf: WorkflowDef, step: StepDef, attempt: number, count: number, startedAt: number,
   ): Promise<void> {
-    await withStateLock(instId, () => {
+    // 在锁内登记重试，释放锁后再等待。重试的每张票也要用同一把锁落账。
+    const retryRound = await withStateLock(instId, () => {
       const fresh = readState(instId);
       // 状态可能已被取消 / 暂停 / 推进（并发的人工动作）——最后一笔判定回来时再校验一次。
       if (!fresh || !fresh.active || fresh.paused || fresh.current_step !== step.id || fresh.delegations.length > 0) return;
@@ -3188,8 +3184,7 @@ export function createEngine(projectDir: string, ports: EnginePorts, runtime: Ru
           log("warn", "voting_infra_retry", { instId, step: step.id, voters: retry, attempt });
           writeState(fresh, instId);
           notify(fresh, `🔍 步骤 \`${step.id}\` 有 ${retry.length}/${count} 张票基础设施故障（不计失败），正在**自动重试**这些票；已通过的票不会重跑。`, `🔍 ${retry.length} 张验证票故障，自动重试中（已通过的保留）`);
-          void launchVotingRound(instId, fresh, wf, step, retry, attempt + 1);
-          return;
+          return { verification: launchVotingRound(instId, fresh, wf, step, retry, attempt + 1) };
         }
         // 重试仍失败 → 基础设施故障暂停（不计返工次数）；continue 只重跑未通过的票。
         const reason = formatVotingInfraReason(asVotes, entries, count);
@@ -3201,6 +3196,7 @@ export function createEngine(projectDir: string, ports: EnginePorts, runtime: Ru
       pushHistory(fresh, "verdict_passed", reason.slice(0, 300), step.id);
       applyRoundOutcome(instId, fresh, wf, step, { kind: "passed", reason }, startedAt);
     });
+    if (retryRound) await retryRound.verification;
   }
 
   /**
@@ -4250,7 +4246,7 @@ export function createEngine(projectDir: string, ports: EnginePorts, runtime: Ru
     logEvent(instId, "info", "do_submitted", { step: step.id });
     const receipt = resubmitted ? "已受理重新交卷" : "交卷已受理";
     if (step.check_command) {
-      return startProgram(instId, state, wf, step, `🔍 ${receipt}，已发起程序验证，本轮结束。`);
+      return { ok: true, verification: launchProgram(instId, state, wf, step), text: `🔍 ${receipt}，已发起程序验证，本轮结束。` };
     }
     if (!stepHasVerification(step)) {
       const atGate = skipVerification(instId, state, wf, step);
@@ -4261,8 +4257,7 @@ export function createEngine(projectDir: string, ports: EnginePorts, runtime: Ru
       };
     }
     writeState(state, instId);
-    void launchVerification(instId, state, wf, step);
-    return { ok: true, text: `🔍 ${receipt}，本轮结束，请等待验证结果。` };
+    return { ok: true, verification: launchVerification(instId, state, wf, step), text: `🔍 ${receipt}，已发起独立验证，本轮结束。` };
   }
 
   // ─── 交卷上下文捕获（**只**服务审查门重交去重；不落盘、不触发任何状态迁移）──────
@@ -4542,7 +4537,7 @@ export function createEngine(projectDir: string, ports: EnginePorts, runtime: Ru
       pushHistory(state, "resume", `from=${reason}`);
       logEvent(instId, "info", "resume", { step: state.current_step, from: reason });
       if (state.do_submitted && step.check_command && !state.program) {
-        return startProgram(instId, state, wf, step, `▶️ 步骤 ${step.id} 已恢复，已发起程序验证。`);
+        return { ok: true, verification: launchProgram(instId, state, wf, step), text: `▶️ 步骤 ${step.id} 已恢复，已发起程序验证。` };
       }
       writeState(state, instId);
       if (state.do_submitted) {
@@ -4557,12 +4552,11 @@ export function createEngine(projectDir: string, ports: EnginePorts, runtime: Ru
           };
         }
         if (resumeVoting) {
-          const pending = resumeVotingRound(instId, state, wf, step);
+          const { pending, verification } = resumeVotingRound(instId, state, wf, step);
           if (!pending) return { ok: true, text: `▶️ 步骤 ${step.id} 的判定已全部通过，已恢复。` };
-          return { ok: true, text: `▶️ 已解除暂停（原因：${pauseLabel(reason)}）：保留已通过的 ${keptVerdicts.length} 票，正在重新验证其余 ${pending} 票（基础设施故障不计失败）。` };
+          return { ok: true, verification, text: `▶️ 已解除暂停（原因：${pauseLabel(reason)}）：保留已通过的 ${keptVerdicts.length} 票，已对其余 ${pending} 票发起重新验证（基础设施故障不计失败）。` };
         }
-        void launchVerification(instId, state, wf, step);
-        return { ok: true, text: `▶️ 已解除暂停（原因：${pauseLabel(reason)}），正在重新委派独立验证者检查步骤 \`${step.id}\`。` };
+        return { ok: true, verification: launchVerification(instId, state, wf, step), text: `▶️ 已解除暂停（原因：${pauseLabel(reason)}），已重新委派独立验证者检查步骤 \`${step.id}\`。` };
       }
       // 与推进/返工/提醒**同一根接线**：续跑重投也是「本步的又一轮」（`sameVisit`：静态重置门
       // 不重复触发，按轮门攒够阈值时照常先换上下文再投任务书）。
@@ -4585,8 +4579,7 @@ export function createEngine(projectDir: string, ports: EnginePorts, runtime: Ru
       pushHistory(state, "orphan_delegation_recovered", "via=continue");
       log("warn", "orphan_delegation_recovered", { instId, via: "continue" });
       writeState(state, instId);
-      void launchVerification(instId, state, wf, step);
-      return { ok: true, text: `🔍 步骤 \`${step.id}\` 的验证属主已失联（那个运行时已经不在了），判定不可能回来 —— 已按孤儿兜底并**重新委派**独立验证者。` };
+      return { ok: true, verification: launchVerification(instId, state, wf, step), text: `🔍 步骤 \`${step.id}\` 的验证属主已失联（那个运行时已经不在了），判定不可能回来 —— 已按孤儿兜底并**重新委派**独立验证者。` };
     }
 
     if (state.program?.status === "running") {
@@ -4594,7 +4587,7 @@ export function createEngine(projectDir: string, ports: EnginePorts, runtime: Ru
     }
     if (step.check_command && !state.program) {
       if (!state.do_submitted) return { ok: false, text: "请先完成本步并交卷，程序验证通过后才能推进。" };
-      return startProgram(instId, state, wf, step, "本轮已发起程序验证。");
+      return { ok: true, verification: launchProgram(instId, state, wf, step), text: "本轮已发起程序验证。" };
     }
     if (checksPassed(state, step)) {
       const byDefinition = !stepHasVerification(step) && !state.program;
@@ -4639,8 +4632,7 @@ export function createEngine(projectDir: string, ports: EnginePorts, runtime: Ru
 
     // ⑤ 已交卷但无判定（崩溃/中断后）→ 重新验证
     if (state.do_submitted) {
-      void launchVerification(instId, state, wf, step);
-      return { ok: true, text: `🔍 步骤 \`${step.id}\` 已交卷但无判定记录，正在重新委派独立验证者。` };
+      return { ok: true, verification: launchVerification(instId, state, wf, step), text: `🔍 步骤 \`${step.id}\` 已交卷但无判定记录，已重新委派独立验证者。` };
     }
 
     // ⑥ 还没交卷 → fail-closed（只对**有检查依据**的步骤可达：无检查依据已被 ③ 按定义声明放行）

@@ -95,17 +95,17 @@ export function registerTools(deps: ToolContext): Map<string, ToolHandler> {
     return result.text;
   };
 
-  // 单次无头运行在主回合结束后只等 dsh 子会话。程序进程不在其中，交接前须保持回合活跃。
+  // 单次无头运行只跟踪已启动的子会话，程序进程和排队的票对宿主不可见。
   // 按宿主服务判断，工作流来源限制（ignoreWorkspaceWorkflows）与宿主退出时机无关。
-  const waitForProgramHandoff = async (result: ToolResult) => {
-    if (result.programHandoff && ctx.get?.("headlessStartup")) await result.programHandoff;
+  const waitForHeadlessVerification = async (result: ToolResult) => {
+    if (result.verification && ctx.get?.("headlessStartup")) await result.verification;
     return result;
   };
 
   const continueHandler: ToolHandler = async (args, agent) => {
     const sessionId = sessionIdOf(agent);
     if (!sessionId) return "找不到当前会话。";
-    const result = await waitForProgramHandoff(engineOf(agent).continueInstance(sessionId, args?.instance ? String(args.instance) : undefined));
+    const result = await waitForHeadlessVerification(engineOf(agent).continueInstance(sessionId, args?.instance ? String(args.instance) : undefined));
     return result.text;
   };
 
@@ -140,7 +140,7 @@ export function registerTools(deps: ToolContext): Map<string, ToolHandler> {
     const unfinished = Array.isArray(args?.unfinished)
       ? (args.unfinished as unknown[]).map((item) => String(item ?? "").trim()).filter((item) => item.length > 0)
       : [];
-    const result = await waitForProgramHandoff(engineOf(agent).onSubmit(sessionId, summary, unfinished));
+    const result = await waitForHeadlessVerification(engineOf(agent).onSubmit(sessionId, summary, unfinished));
     return { text: result.text, conclude: result.ok };
   };
 

@@ -34,7 +34,7 @@ function reply(res, model, id, name, input) {
   res.end();
 }
 
-async function run(t, command, checks, previous) {
+async function run(t, command, checks, { previous, overlay = [] } = {}) {
   const root = previous?.root ?? fs.mkdtempSync(path.join(os.tmpdir(), "rf-headless-"));
   const cwd = path.join(root, "repo");
   const home = path.join(root, "home");
@@ -56,6 +56,7 @@ async function run(t, command, checks, previous) {
   }] }));
   fs.writeFileSync(patch, JSON.stringify([
     { id: "session-title-llm", disabled: true },
+    ...overlay,
     { insert: [{ id: "ralphflow", name: plugin, config: { ignoreWorkspaceWorkflows: true, stateDir } }] },
   ]));
 
@@ -111,9 +112,10 @@ function assertCompleted(terminal) {
 }
 
 const check = { check: "核对交付物。" };
+const voting = { check_voting: [{ check: "核对功能。" }, { check: "核对边界。" }] };
 const writeMarker = 'require("node:fs").writeFileSync("checked", "ran")';
 
-test("单次无头交卷：程序通过后独立验证者实际取证，报告包含其判定", async t => {
+test("单次无头交卷：程序写入标记后发起独立验证，报告包含其判定", async t => {
   const { terminal, requests } = await run(t, [process.execPath, "-e", writeMarker], check);
   assert.deepEqual(requests, [{ name: "structured_output", checked: true }], JSON.stringify(terminal));
   assertCompleted(terminal);
@@ -134,9 +136,7 @@ test("仅配置 check：独立验证仍能在同一进程中完成", async t => 
 });
 
 test("程序通过后交给两位独立验证者投票", async t => {
-  const { terminal, requests } = await run(t, [process.execPath, "-e", writeMarker], {
-    check_voting: [{ check: "核对功能。" }, { check: "核对边界。" }],
-  });
+  const { terminal, requests } = await run(t, [process.execPath, "-e", writeMarker], voting);
   assert.deepEqual(requests, Array(2).fill({ name: "structured_output", checked: true }));
   assertCompleted(terminal);
 });
@@ -155,8 +155,17 @@ test("暂停后在新进程继续：等重跑的程序交接后再结束主回�
   const paused = await run(t, [process.execPath, "-e", writeMarker + "; process.exit(1)"], check);
   assert.equal(paused.terminal.pauseReason, "max_failures");
   const retry = [process.execPath, "-e", `setTimeout(() => { ${writeMarker} }, 250)`];
-  const { terminal, requests } = await run(t, retry, check, paused);
+  const { terminal, requests } = await run(t, retry, check, { previous: paused });
   assert.deepEqual(requests, [{ name: "structured_output", checked: true }], JSON.stringify(terminal));
   assert.equal(terminal.instanceId, paused.terminal.instanceId);
   assertCompleted(terminal);
 });
+
+for (const command of [undefined, [process.execPath, "-e", writeMarker]]) {
+  test(`子会话限额为 1 时，两张票都能完成（${command ? "带程序验证" : "仅投票"}）`, async t => {
+    const overlay = [{ id: "subagent", config: { maxActiveSubagents: 1 } }];
+    const { terminal, requests } = await run(t, command, voting, { overlay });
+    assert.deepEqual(requests, Array(2).fill({ name: "structured_output", checked: !!command }), JSON.stringify(terminal));
+    assertCompleted(terminal);
+  });
+}
