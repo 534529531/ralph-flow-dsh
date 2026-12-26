@@ -230,3 +230,105 @@ test("未配置程序验证的用户级链接资产仍可加载", t => {
   fs.symlinkSync(outside, path.join(assets, "before.yaml"));
   assert.ok(engine.loadWorkflow("before").def);
 });
+
+test("失败摘要按字符截断，完整保留末尾的非 BMP 字符", async t => {
+  const { engine, messages } = project(t);
+  define({ check_command: node('process.stderr.write("🧪".repeat(4100)); process.exitCode = 1') });
+  start(engine);
+  engine.onSubmit(sid);
+  await until(() => engine.uiStatus(sid).status?.failures === 1);
+  const feedback = messages.find(m => m.includes("程序输出（已截断"));
+  assert.equal(Array.from(feedback.match(/🧪+/gu).at(-1)).length, 4000);
+  assert.doesNotMatch(feedback, /[\uD800-\uDFFF]/u);
+});
+
+test("入口已非零退出，继承输出管道的子进程不能把失败变成超时", async t => {
+  const { engine, messages } = project(t);
+  define({ check_command: node(`
+    const worker = require("node:child_process").spawn(process.execPath,
+      ["-e", "setTimeout(()=>{}, 2000)"], {stdio:"inherit"});
+    worker.unref();
+    process.exit(3);`), check_command_timeout: 1 });
+  start(engine);
+  engine.onSubmit(sid);
+  await until(() => messages.some(m => /退出码 3|超时/.test(m)));
+  assert.equal(engine.uiStatus(sid).status.failures, 1);
+  assert.match(messages.join(), /退出码 3/);
+});
+
+test("另一引擎取消实例也会中止正在执行的命令", async t => {
+  const { engine, root } = project(t);
+  define({ check_command: node(`
+    const fs = require('fs');
+    fs.writeFileSync("ready", "");
+    setTimeout(() => fs.writeFileSync("late", ""), 600);
+  `) });
+  const id = start(engine);
+  engine.onSubmit(sid);
+  await until(() => fs.existsSync(path.join(root, "ready")));
+  const other = createEngine(root, deliveryPorts());
+  assert.ok(other.cancelInstance("other", id).ok);
+  await sleep(850);
+  assert.equal(fs.existsSync(path.join(root, "late")), false);
+});
+
+test("审查门上新增程序验证后报告未完成只重开任务", async t => {
+  const { engine } = project(t, { verify: () => new Promise(() => {}) });
+  const gate = { manual_step: ["test"] };
+  define({ check: "验收。" }, gate);
+  start(engine);
+  engine.onSubmit(sid, "初稿");
+  define({ check: "验收。", check_command: ["node", "--version"] }, gate);
+  assert.ok(engine.onSubmit(sid, "修改中", ["补充需求"]).ok);
+  assert.equal(engine.uiStatus(sid).status.stage, "executing");
+});
+
+test("程序验证通过停门后新增独立验证仍可改稿重交", async t => {
+  const { engine } = project(t, { verify: async () => ({ status: "passed", reason: "符合" }) });
+  const gate = { manual_step: ["test"] };
+  const command = { check_command: ["node", "--version"] };
+  define(command, gate);
+  start(engine);
+  engine.onSubmit(sid, "初稿");
+  await until(() => engine.uiStatus(sid).status?.stage === "gate");
+  define({ ...command, check: "验收。" }, gate);
+  assert.ok(engine.onSubmit(sid, "改稿").ok);
+  await until(() => engine.uiStatus(sid).status?.stage === "gate");
+  assert.equal(engine.uiStatus(sid).status.votes[0].status, "passed");
+});
+
+test("投票故障期间新增程序验证，恢复只补未通过的票", async t => {
+  const votes = [];
+  const { engine } = project(t, { verify: async ({ checkIndex }) => {
+    votes.push(checkIndex);
+    return { status: checkIndex && votes.length <= 3 ? "infra" : "passed", reason: "test" };
+  } });
+  const voting = { check_voting: [{ check: "功能。" }, { check: "边界。" }] };
+  define(voting);
+  start(engine);
+  engine.onSubmit(sid);
+  await until(() => engine.uiStatus(sid).status?.stage === "paused");
+  define({ ...voting, check_command: ["node", "--version"] });
+  engine.continueInstance(sid);
+  await until(() => !engine.activeInstanceOfSession(sid));
+  assert.deepEqual(votes, [0, 1, 1, 1]);
+});
+
+test("宿主中断不显示程序仍在执行，恢复后按新定义检查", async t => {
+  const { engine, root } = project(t);
+  define({ check_command: node("setTimeout(()=>{}, 1200)") });
+  const id = start(engine);
+  engine.onSubmit(sid);
+  // 用现有中断测试相同的宿主边界模拟失联，观察恢复后的公开状态。
+  const file = path.join(engine.instanceDir(id), "state.json");
+  const snapshot = JSON.parse(fs.readFileSync(file, "utf8"));
+  fs.writeFileSync(file, JSON.stringify({ ...snapshot, owner_runtime: "lost", owner_heartbeat_at: 1 }));
+  const recovered = createEngine(root, deliveryPorts());
+  recovered.restore();
+  assert.equal(recovered.uiStatus(sid).status.stage, "paused");
+  assert.notEqual(recovered.uiStatus(sid).status.program?.status, "running");
+  define({ check_command: node('require("fs").writeFileSync("new-result", "")') });
+  recovered.continueInstance(sid);
+  await until(() => !recovered.activeInstanceOfSession(sid));
+  assert.ok(fs.existsSync(path.join(root, "new-result")));
+});

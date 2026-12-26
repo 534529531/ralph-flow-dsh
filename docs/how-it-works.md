@@ -6,41 +6,7 @@
 
 ## 核心循环
 
-每个工作流都遵循同一个基本循环：
-
-```mermaid
-flowchart TD
-    Start(["运行 /ralphflow-start"]) --> State["插件创建一个工作流实例"]
-    State --> DoPrompt["投递 DO 提示词（第一步由 start 工具返回，后续由引擎注入）"]
-    DoPrompt --> AI["主会话执行任务"]
-    AI --> Submit["调用 ralphflow_submit 交卷"]
-    Submit -->|"正式交卷"| Program{"配置 check_command？"}
-    Program -->|"是"| Run["在项目根执行程序验证"]
-    Run -->|"非零退出"| Fail
-    Run -->|"执行故障"| ProgramPause["暂停，不计失败"]
-    ProgramPause -->|"continue"| Run
-    Run -->|"退出码 0"| HasCheck
-    Program -->|"否"| HasCheck{"步骤配了<br/>check / check_voting？"}
-    HasCheck -->|"否"| Manual2{"在 manual_step 列表？"}
-    HasCheck -->|"是"| Check["委派独立验证者会话"]
-    Check --> Verdict{"判定"}
-    Verdict -->|"全过"| Gate{"在 manual_step 列表？"}
-    Verdict -->|"失败"| Fail["引擎递增失败计数"]
-    Verdict -->|"基础设施故障"| Infra["暂停，不计失败<br/>投票场景自动重试一次"]
-    Manual2 -->|"是"| Review2["停下——用户审查"]
-    Manual2 -->|"否"| Advance["推进"]
-    Gate -->|"是"| Review["停下——用户审查（已验证）"]
-    Gate -->|"否"| Advance
-    Advance --> Next{"on_pass"}
-    Next -->|"done"| Complete["实例完成<br/>归档报告，销毁实例目录"]
-    Next -->|"下一步 id"| DoPrompt
-    Fail -->|"未达上限"| DoPrompt
-    Fail -->|"达到上限"| Pause["工作流暂停<br/>等待 /ralphflow-continue"]
-    Review -->|"放行"| Next
-    Review2 -->|"放行"| Next
-    Infra -->|"continue"| Check
-    Pause -->|"continue"| DoPrompt
-```
+[工作流推进图](../README.md#怎么工作的) 展示了正式交卷、程序验证、独立验证、返工与放行的顺序。
 
 普通步骤的验证是**自动**的：交卷后引擎依次执行已配置的程序验证和独立验证，模型不需要调用 `ralphflow_continue`。`ralphflow_continue` 只用于批准审查门、恢复暂停、接管实例。
 

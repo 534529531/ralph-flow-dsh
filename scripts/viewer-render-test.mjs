@@ -160,6 +160,23 @@ console.log("A 步骤链、阶段芯片与当前进度");
   });
 }
 
+check("重载资产后，步骤详情标明本轮实际执行的程序和当前定义", () => {
+  const original = snapshot;
+  const command = '["npm","test"]';
+  const step = { ...loopAsset.steps[0], command: '["npm","run","all"]' };
+  snapshot = { ...snapshot, catalog: [{ ...loopAsset, steps: [step] }, specAsset],
+    status: { ...status, program: { status: "passed", command } } };
+  const card = [...elements(renderPage())].find(element => element.props["data-ralphflow-step"] === step.id);
+  card.props.onClick();
+  const detail = renderPage();
+  const text = textOf(detail);
+  [...elements(detail)].find(element => element.props["aria-label"] === "返回步骤链").props.onClick();
+  snapshot = original;
+  assert.match(text, /程序验证通过/);
+  assert.ok(text.includes(command), "保留本轮实际执行的命令");
+  assert.ok(text.includes(step.command), "仍可查阅当前定义");
+});
+
 console.log("B 切换工作流资产与 DO/CHECK 详情");
 {
   const tree = renderPage();

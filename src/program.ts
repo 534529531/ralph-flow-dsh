@@ -30,29 +30,37 @@ export async function runProgram(argv: string[], cwd: string, signal: AbortSigna
       child.stdout.destroy();
       child.stderr.destroy();
     };
-    const timer = setTimeout(() => {
+    let timer = setTimeout(() => {
       timedOut = true;
       stop();
     }, timeoutSeconds * 1000);
     signal.addEventListener("abort", stop, { once: true });
     let tail = "";
     let truncated = false;
+    // 一个 Unicode 码点最多占两个 UTF-16 码元。只在退出时按码点截一次。
     const append = (chunk: string) => {
-      tail += chunk;
-      if (tail.length > limit) {
-        truncated = true;
-        tail = tail.slice(-limit);
-      }
+      truncated ||= tail.length + chunk.length > 2 * limit;
+      tail = (tail + chunk).slice(-2 * limit);
     };
     child.stdout.setEncoding("utf8").on("data", append);
     child.stderr.setEncoding("utf8").on("data", append);
     return await new Promise<ProgramResult>((resolve, reject) => {
       child.once("error", reject);
-      child.once("close", (code, signal) => {
+      child.once("exit", () => {
+        // 入口已经退出，继承管道的子进程仍可能阻止 close。只给输出流有限的收尾时间。
+        clearTimeout(timer);
+        timer = setTimeout(() => {
+          child.stdout.destroy();
+          child.stderr.destroy();
+        }, 250);
+      });
+      child.once("close", (code, exitSignal) => {
         if (timedOut) return resolve({ kind: "infra", reason: `程序验证超时（${timeoutSeconds} 秒）：${label}` });
         if (code === 0) return resolve({ kind: "passed", reason: "程序验证通过，退出码 0" });
-        const detail = signal ? `收到信号 ${signal}` : `退出码 ${code}`;
-        const output = tail ? `\n程序输出${truncated ? "（已截断，保留末尾）" : ""}：\n${tail}` : "";
+        const detail = exitSignal ? `收到信号 ${exitSignal}` : `退出码 ${code}`;
+        const chars = Array.from(tail);
+        truncated ||= chars.length > limit;
+        const output = tail ? `\n程序输出${truncated ? "（已截断，保留末尾）" : ""}：\n${chars.slice(-limit).join("")}` : "";
         resolve({ kind: code === null ? "infra" : "failed", reason: `程序验证 ${label}，${detail}${output}` });
       });
     }).finally(() => {

@@ -262,15 +262,16 @@ function FlowList({ asset, flow, onOpen }: { asset: ViewerAsset; flow: WorkflowS
     <div className="rv-flow">
     {asset.steps.map((step, index) => {
       const current = step.id === flow?.step;
+      const command = (current && flow?.program ? flow.program.command : step.command);
       const passed = flow?.stage === "done" || (currentIndex >= 0 && index < currentIndex);
       const runtime = flow?.steps.find((candidate) => candidate.id === step.id);
       const failed = (runtime?.failures ?? 0) > 0;
       return <div key={step.id} className="rv-flow-item" data-current={current ? "true" : "false"} data-done={passed ? "true" : "false"}>
         <span className="rv-flow-dot" aria-hidden="true" />
         <button type="button" className="rv-step" data-ralphflow-step={step.id} data-current={current ? "true" : "false"} data-done={passed ? "true" : "false"} data-failed={failed ? "true" : "false"} aria-label={`查看步骤 ${step.description || step.id}`} onClick={() => onOpen(step.id)}>
-          <div className="rv-card-top"><span>步骤 {String(index + 1).padStart(2, "0")} · {step.id}</span><span>{step.command && "程序验证 · "}{step.manual ? "人工门" : step.checks.length > 1 ? `${step.checks.length} 票 CHECK` : step.checks.length === 1 ? "有 CHECK" : "无 CHECK"}</span></div>
+          <div className="rv-card-top"><span>步骤 {String(index + 1).padStart(2, "0")} · {step.id}</span><span>{command && "程序验证 · "}{step.manual ? "人工门" : step.checks.length > 1 ? `${step.checks.length} 票 CHECK` : step.checks.length === 1 ? "有 CHECK" : "无 CHECK"}</span></div>
           <h3>{step.description || step.id}</h3>
-          <p className="rv-step-preview">{step.checks.length ? `${step.checks[0]!.replace(/\s+/g, " ").trim()}${step.checks.length > 1 ? `　等 ${step.checks.length} 条` : ""}` : step.command ?? "跳过对抗性验证，完成即推进。"}</p>
+          <p className="rv-step-preview">{step.checks.length ? `${step.checks[0]!.replace(/\s+/g, " ").trim()}${step.checks.length > 1 ? `　等 ${step.checks.length} 条` : ""}` : command ?? "跳过对抗性验证，完成即推进。"}</p>
           <div className="rv-card-badges">
             {flow && current ? <Chips chips={flowPhaseChips(flow)} />
               : <span className="rv-chip" data-tone={flow ? passed ? "done" : "off" : "off"}>{flow ? passed ? "已通过" : "未开始" : "静态浏览"}</span>}
@@ -293,6 +294,7 @@ function StepInspector({ asset, flow, step, onClose }: { asset: ViewerAsset; flo
   const runtime = flow?.steps.find((candidate) => candidate.id === step.id);
   const index = asset.steps.findIndex((candidate) => candidate.id === step.id);
   const current = flow?.step === step.id;
+  const executed = current ? flow?.program?.command : undefined;
   return <aside className="rv-inspector" data-status={flowPanelStatus(flow, current)} data-ralphflow-step-inspector={step.id} aria-label={`步骤详情：${step.description || step.id}`}>
     <div className="rv-inspector-head">
       <div>
@@ -307,7 +309,8 @@ function StepInspector({ asset, flow, step, onClose }: { asset: ViewerAsset; flo
       <button type="button" className="rv-back" onClick={onClose} aria-label="返回步骤链">← 步骤链</button>
     </div>
     <Section label="DO · 步骤任务"><pre className="rv-pre">{step.do || "（未声明 DO）"}</pre></Section>
-    {step.command && <Section label="程序验证"><pre className="rv-pre">{step.command}</pre></Section>}
+    {executed && executed !== step.command && <Section label="本轮程序验证"><pre className="rv-pre">{executed}</pre></Section>}
+    {step.command && <Section label="程序验证 · 当前定义"><pre className="rv-pre">{step.command}</pre></Section>}
     <Section label="CHECK · 独立验收">
       {step.checks.length === 0 ? <p className="rv-note">（跳过对抗性验证）</p>
         : step.checks.length === 1 ? <pre className="rv-pre">{step.checks[0]}</pre>

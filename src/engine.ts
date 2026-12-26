@@ -2883,22 +2883,52 @@ export function createEngine(projectDir: string, ports: EnginePorts, runtime: Ru
     startDriving(instId);
     pushHistory(state, "program_start", JSON.stringify(argv), step.id);
     writeState(state, instId);
+    const currentRun = () => {
+      const fresh = readState(instId);
+      if (!fresh?.active || fresh.paused || !fresh.do_submitted || fresh.current_step !== step.id
+        || fresh.program?.runId !== runId || fresh.program.status !== "running") return;
+      return fresh;
+    };
+
+    // 其他宿主也能按实例 ID 取消或改稿。观察原子替换的状态文件，取消只作用于这一轮进程。
     const controller = new AbortController();
+    const checkRun = () => { if (!currentRun()) controller.abort(); };
+    const file = statePath(instId);
+    fs.watchFile(file, { persistent: false, interval: 100 }, checkRun);
     addAbort(instId, controller);
-    const result = await runProgram(argv, projectDir, controller.signal, step.check_command_timeout);
-    dropAbort(instId, controller);
-    if (controller.signal.aborted) return;
-    const fresh = readState(instId);
-    if (!fresh?.active || fresh.paused || !fresh.do_submitted || fresh.current_step !== step.id
-      || fresh.program?.runId !== runId || fresh.program.status !== "running") return;
+    let result: ProgramResult;
+    try {
+      if (!currentRun()) return;
+      result = await runProgram(argv, projectDir, controller.signal, step.check_command_timeout);
+    } finally {
+      fs.unwatchFile(file, checkRun);
+      dropAbort(instId, controller);
+    }
+    const fresh = currentRun();
+    if (controller.signal.aborted || !fresh?.program) return;
     fresh.program.status = result.kind;
     pushHistory(fresh, `program_${result.kind}`, result.reason.slice(0, 300), step.id);
     logEvent(instId, "info", `program_${result.kind}`, { step: step.id, ms: Date.now() - startedAt });
-    if (result.kind === "passed" && stepHasVerification(step)) {
-      await launchVerification(instId, fresh, wf, step);
+    if (result.kind === "passed" && stepHasVerification(step) && !allPassedVerified(fresh, step)) {
+      if (voterCountOf(step)) resumeVotingRound(instId, fresh, wf, step);
+      else await launchVerification(instId, fresh, wf, step);
       return;
     }
     applyRoundOutcome(instId, fresh, wf, step, result, startedAt);
+  }
+
+  /** 同一轮保留已通过的票。新交卷没有判定，自然发起全部投票。 */
+  function resumeVotingRound(instId: string, state: InstanceState, wf: WorkflowDef, step: StepDef): number {
+    const passed = state.verdicts.filter(v => verdictBelongsToStep(v, step.id) && v.status === "passed");
+    const pending = voterIndices(step).filter(i => !passed.some(v => v.check_index === i));
+    if (pending.length) {
+      void launchVotingRound(instId, state, wf, step, pending, 1);
+    } else {
+      const votes = passed.map(v => ({ index: v.check_index, status: v.status, reason: v.reason }));
+      const reason = formatVotingPassReason(votes, step.check_voting ?? [], voterCountOf(step));
+      applyRoundOutcome(instId, state, wf, step, { kind: "passed", reason }, Date.now());
+    }
+    return pending.length;
   }
 
   /** 发起本步的验证；单 check 与投票均只允许一次基础设施自动重试。 */
@@ -4150,7 +4180,7 @@ export function createEngine(projectDir: string, ports: EnginePorts, runtime: Ru
     // 未完成项非空 = 本轮进度记录，**不是**完成声明：不设 do_submitted、不委派验证者、不占返工预算。
     // 这一条是「没做完就先交卷」的机械闸门：模型自己知道还剩什么，把它的自述变成引擎可执行的判断。
     const remaining = normalizeUnfinished(unfinished);
-    if (remaining.length > 0 && state.do_submitted && state.program && isGate(wf, step)) {
+    if (remaining.length > 0 && state.do_submitted && (state.program || step.check_command) && isGate(wf, step)) {
       reopenGate(state, instId, step, "审查门上报告未完成");
       stampOwner(state);
       startDriving(instId);
@@ -4184,9 +4214,10 @@ export function createEngine(projectDir: string, ports: EnginePorts, runtime: Ru
       //   a) 停在审查门（判定已落）→ 用户说「改一下」，改完重交：打回重验（design §5/§6）。
       //   b) 门开着但验证还在飞 → 抢先重交：同样打回（reopenGate 会中止在飞委派）。
       //   c) 判定已落地且非门 → 是不必要的重复调用，明确告知模型（不再静默丢弃）。
-      const gateOpen = atOpenGate(wf, state, step);
-      const gatePending = isGate(wf, step) && (state.delegations.length > 0 || state.program?.status === "running");
-      if (!gateOpen && !gatePending) {
+      // 改稿会重新执行本轮全部验证。重载资产新增的检查不能阻止改稿。
+      const canRevise = isGate(wf, step) && (state.program || step.check_command
+        || state.delegations.length > 0 || checksPassed(state, step));
+      if (!canRevise) {
         return {
           ok: false,
           text: state.delegations.length > 0
@@ -4226,7 +4257,7 @@ export function createEngine(projectDir: string, ports: EnginePorts, runtime: Ru
     }
     writeState(state, instId);
     void launchVerification(instId, state, wf, step);
-    return { ok: true, text: `🔍 ${receipt}，本轮结束；不要重复交卷。` };
+    return { ok: true, text: `🔍 ${receipt}，本轮结束，请等待验证结果。` };
   }
 
   // ─── 交卷上下文捕获（**只**服务审查门重交去重；不落盘、不触发任何状态迁移）──────
@@ -4473,6 +4504,7 @@ export function createEngine(projectDir: string, ports: EnginePorts, runtime: Ru
     if (!state.paused && needsOwner(state) && !ownerAlive(state)) {
       state.paused = true;
       state.pause_reason = "host_restarted";
+      if (state.program?.status === "running") state.program.status = "infra";
       state.delegations = [];
       pushHistory(state, "interrupted", "owner_heartbeat_stale", state.current_step);
       writeState(state, instId);
@@ -4521,17 +4553,9 @@ export function createEngine(projectDir: string, ports: EnginePorts, runtime: Ru
           };
         }
         if (resumeVoting) {
-          const done = new Set(keptVerdicts.map((v) => v.check_index));
-          const pending = voterIndices(step).filter((i) => !done.has(i));
-          if (pending.length === 0) {
-            // 防御性：全部票都已在手却停在 check_infra（不该发生）→ 按已通过处理，绝不死循环。
-            const votes: VoterVerdict[] = keptVerdicts.map((v) => ({ index: v.check_index, status: v.status, reason: v.reason }));
-            applyRoundOutcome(instId, state, wf, step, { kind: "passed", reason: formatVotingPassReason(votes, step.check_voting ?? [], voterCountOf(step)) }, Date.now());
-            return { ok: true, text: `▶️ 已解除暂停（原因：${pauseLabel(reason)}）：步骤 \`${step.id}\` 的判定已全部通过，已推进。` };
-          }
-          // 重试预算随用户 continue **重置**（新的一次赦免）：再故障仍会自动重试一次。
-          void launchVotingRound(instId, state, wf, step, pending, 1);
-          return { ok: true, text: `▶️ 已解除暂停（原因：${pauseLabel(reason)}）：保留已通过的 ${done.size} 票，正在重新验证其余 ${pending.length} 票（基础设施故障不计失败）。` };
+          const pending = resumeVotingRound(instId, state, wf, step);
+          if (!pending) return { ok: true, text: `▶️ 步骤 ${step.id} 的判定已全部通过，已恢复。` };
+          return { ok: true, text: `▶️ 已解除暂停（原因：${pauseLabel(reason)}）：保留已通过的 ${keptVerdicts.length} 票，正在重新验证其余 ${pending} 票（基础设施故障不计失败）。` };
         }
         void launchVerification(instId, state, wf, step);
         return { ok: true, text: `▶️ 已解除暂停（原因：${pauseLabel(reason)}），正在重新委派独立验证者检查步骤 \`${step.id}\`。` };
@@ -4962,7 +4986,7 @@ export function createEngine(projectDir: string, ports: EnginePorts, runtime: Ru
   function renderInstance(info: InstanceInfo, sessionId?: string): string {
     const { id, state } = info;
     const facts = [
-      state.active ? (state.paused ? (state.pause_reason === "host_restarted" ? "⏸ 已中断（属主运行时失联）" : `⏸ 暂停（${pauseLabel(state.pause_reason)}）`) : state.program?.status === "running" ? "程序验证中" : state.delegations.length > 0 ? "🔍 验证中" : state.do_submitted ? "🙋 待放行" : "▶️ 执行中") : "✅ 已结束",
+      phaseLabel(state, true),
       `工作流 \`${state.workflow_name}\``,
       `步骤 \`${state.current_step}\``,
       `返工 ${state.fail_count} 轮`,
@@ -5036,13 +5060,14 @@ export function createEngine(projectDir: string, ports: EnginePorts, runtime: Ru
   }
 
   /** 派生状态标签（无相位字段） */
-  function phaseLabel(s: InstanceState): string {
-    if (!s.active) return "已结束";
-    if (s.paused) return s.pause_reason === "host_restarted" ? "已中断（属主运行时失联）" : `暂停（${pauseLabel(s.pause_reason)}）`;
-    if (s.program?.status === "running") return "程序验证中";
-    if (s.delegations.length > 0) return "验证中";
-    if (s.do_submitted) return "待放行";
-    return "执行中";
+  function phaseLabel(s: InstanceState, withIcon = false): string {
+    const label = (icon: string, text: string) => withIcon ? icon + " " + text : text;
+    if (!s.active) return label("✅", "已结束");
+    if (s.paused) return label("⏸", s.pause_reason === "host_restarted" ? "已中断（属主运行时失联）" : `暂停（${pauseLabel(s.pause_reason)}）`);
+    if (s.program?.status === "running") return label("🔍", "程序验证中");
+    if (s.delegations.length > 0) return label("🔍", "验证中");
+    if (s.do_submitted) return label("🙋", "待放行");
+    return label("▶️", "执行中");
   }
 
   function relativeTime(iso: string | undefined): string {
@@ -5178,13 +5203,7 @@ export function createEngine(projectDir: string, ports: EnginePorts, runtime: Ru
     if (insts.length === 0) lines.push("（暂无实例）");
     for (const i of insts) {
       const s = i.state;
-      const flags: string[] = [];
-      if (!s.active) flags.push("已结束");
-      else if (s.paused) flags.push(phaseLabel(s));
-      else if (s.program?.status === "running") flags.push("程序验证中");
-      else if (s.delegations.length > 0) flags.push("验证中");
-      else if (s.do_submitted) flags.push("待放行");
-      else flags.push("执行中");
+      const flags = [phaseLabel(s)];
       if (!s.owner_session) flags.push("无属主");
       if (s.delegations.length > 0) flags.push(`${s.delegations.length} 笔在飞委派`);
       lines.push(`- \`${i.id}\` — ${s.workflow_name} · ${flags.join(" · ")}`);
@@ -5381,6 +5400,7 @@ export function createEngine(projectDir: string, ports: EnginePorts, runtime: Ru
       fresh.delegations = [];
       fresh.paused = true;
       fresh.pause_reason = "host_restarted";
+      if (fresh.program?.status === "running") fresh.program.status = "infra";
       pushHistory(fresh, "interrupted", "owner_heartbeat_stale");
       logPause(instId, fresh, "host_restarted", { detail: "owner_heartbeat_stale" });
       writeState(fresh, instId);
