@@ -8,6 +8,14 @@
 
 新增或修改资产时，入口只留一步一句话，做法进资产资源。
 
+## 发布版本号
+
+发布 RalphFlow 时，按本次变更中最高的适用级别选择 `bump`。在 `package.json` 的 `engines.dsh` 中声明宿主兼容范围。
+
+- `patch`（补丁版本）用于修复缺陷，包括已支持的 dsh 版本上的兼容性问题。
+- `minor`（次版本）用于新增功能或适配新版 dsh。即使适配时停止支持旧版 dsh，也保持主版本不变。
+- `major`（主版本）仅用于 RalphFlow 自身的工作流格式或核心机制发生不兼容变更。
+
 ## Agent skills
 
 ### Issue tracker
