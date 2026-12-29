@@ -29,7 +29,7 @@ provide("tools", {
 provide("commands", { register() {} });
 provide("skills", { register() {} });
 provide("subagents", {
-  getProvider() { return { capabilities: { outputSchema: false, agentPreset: true }, inheritsParentContext: false }; },
+  getProvider() { return { capabilities: { agentPreset: true }, inheritsParentContext: false }; },
   start() { throw new Error("stub: no real subagent in smoke"); },
 });
 provide("agents", { get() { return undefined; } });

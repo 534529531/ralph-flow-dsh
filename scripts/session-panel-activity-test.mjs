@@ -16,6 +16,7 @@
  * 接缝：注册路径使用真实 `registerWorkflowStatus`（只替换宿主槽位服务），
  * 纯映射与快照稳定化直接穿过 `createWorkflowActivitySnapshot`。
  */
+import host from "@deepseek-ai/dsh/package.json" with { type: "json" };
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
@@ -240,12 +241,12 @@ check("订阅透传到共享状态源", () => {
 
 console.log("E 包清单声明与旧入口退役");
 const pkg = JSON.parse(fs.readFileSync(path.join(root, "package.json"), "utf8"));
-check("Session Panel 对等依赖为 0.3.0-rc.1 且 optional", () => {
-  assert.equal(pkg.peerDependencies["@deepseek-ai/dsh-client-ui-session-panel"], "0.3.0-rc.1");
+check("Session Panel 对等依赖与宿主同版且 optional", () => {
+  assert.equal(pkg.peerDependencies["@deepseek-ai/dsh-client-ui-session-panel"], host.version);
   assert.equal(pkg.peerDependenciesMeta["@deepseek-ai/dsh-client-ui-session-panel"].optional, true);
 });
 check("Session Panel 进入开发依赖与客户端 inject", () => {
-  assert.equal(pkg.devDependencies["@deepseek-ai/dsh-client-ui-session-panel"], "0.3.0-rc.1");
+  assert.equal(pkg.devDependencies["@deepseek-ai/dsh-client-ui-session-panel"], host.version);
   assert(pkg.dsh.client.inject.includes("@deepseek-ai/dsh-client-ui-session-panel"));
 });
 check("状态胶囊、文档门户、几何定位与外部点击关闭代码已退役", () => {

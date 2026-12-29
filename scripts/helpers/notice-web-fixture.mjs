@@ -51,11 +51,12 @@ export function apply(ctx) {
       }
       if (all.includes("无法启动")) throw new Error("notice fixture workflow start was rejected");
       const mode = all.includes("UI_NOTICE_PAUSE") ? "pause" : all.includes("UI_NOTICE_GATE") ? "gate" : "loop";
-      if (names.includes("structured_output")) {
+      if (all.includes("<promise-check>") && !names.includes("ralphflow_start")) {
         const d = Promise.withResolvers();
         pending.push({ mode, resolve: d.resolve });
         const passed = await d.promise;
-        for (const c of tool("structured_output", { passed, reason: passed ? "真机受控票：通过" : "真机受控票：未通过，需要返工" })) yield c;
+        const reason = passed ? "真机受控票：通过" : "真机受控票：未通过，需要返工";
+        yield* say(`${reason}\n<promise-check>${passed}</promise-check>`);
         return;
       }
       const doText = texts.filter((t) => t.includes("本步要做什么")).at(-1);

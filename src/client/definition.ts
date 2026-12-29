@@ -16,7 +16,7 @@ declare module "@deepseek-ai/dsh-client-ui-chat/client" {
 
 /**
  * The human transcript follows append origins, independently of model-surface replacements.
- * `exclusive: true` claims the notice on the Chat target: dsh 0.3 renders every append
+ * `exclusive: true` claims the notice on the Chat target: dsh renders every append
  * `user/message` as a context row (`input-message`), so without the claim each notice would
  * appear twice — once here and once as the host's native context line. The claim only applies
  * to `form: "notice"` append messages; other ralphflow append directives keep matching nothing

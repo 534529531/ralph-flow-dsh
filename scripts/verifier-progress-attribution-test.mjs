@@ -12,6 +12,7 @@
  *      无串台、无丢行，日志顺序与派发顺序一致；
  *   P3 投票验证与另一实例验证同进程并发：各实例执行日志只含本实例验证子会话；
  */
+import { verifierResult } from "./helpers/verifier-result.mjs";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -64,7 +65,7 @@ const progressOf = (j) => j.lines.filter((line) => line.event === "verifier_prog
 const fileLogger = (file) => (level, event, extra) => {
   fs.appendFileSync(file, `${JSON.stringify({ level, event, ...extra })}\n`, "utf-8");
 };
-const caps = { outputSchema: true, agentPreset: true };
+const caps = { agentPreset: true };
 
 /** 把一次验证停在「已拿到子会话标识、等待判定」的窗口里，便于派发验证进行中的真实事件。 */
 function pendingContext(childId) {
@@ -115,7 +116,7 @@ console.log("P1 工作流步骤验证只有一种提示词与一种进展归属"
     JSON.stringify(prompt?.prompt?.slice(0, 200)));
   check("提示词日志不带 node / attempt 键",
     prompt && !("node" in prompt) && !("attempt" in prompt), JSON.stringify(prompt));
-  flow.release({ structured: { passed: true, reason: "single-ok" }, output: [], stopReason: "completed" });
+  flow.release(verifierResult(true, "single-ok"));
   const verdict = await flowRunning;
   check("判定只保留步骤级事实", verdict.status === "passed" && verdict.reason === "single-ok" &&
     verdict.step_id === "work" && verdict.check_index === 0 && !("evidence" in verdict) &&
@@ -219,8 +220,8 @@ steps:
     JSON.stringify(prompts.map((line) => ({ i: line.checkIndex, hasFirst: String(line.prompt).includes("核对第一条检查依据"), hasSecond: String(line.prompt).includes("核对第二条检查依据") }))));
   check("进展标识不进入验证提示词", prompts.every((line) => !String(line.prompt).includes("child-v")), JSON.stringify(prompts.map((line) => String(line.prompt).match(/child-v\d/g))));
 
-  activations.find((a) => a.vote === 0).resolve({ structured: { passed: true, reason: "vote-0-ok" }, output: [], stopReason: "completed" });
-  activations.find((a) => a.vote === 1).resolve({ structured: { passed: true, reason: "vote-1-ok" }, output: [], stopReason: "completed" });
+  activations.find((a) => a.vote === 0).resolve(verifierResult(true, "vote-0-ok"));
+  activations.find((a) => a.vote === 1).resolve(verifierResult(true, "vote-1-ok"));
   check("两票全过后实例完成", await waitFor(() => engine.readState(id) === null, 5000), "实例未完成");
 
   const archived = parseJsonl(archivedLogOf(ws, id));
@@ -344,9 +345,9 @@ steps:
     votePs.every((line) => line.childId === `child-v${line.checkIndex}`),
     JSON.stringify(votePs.map((line) => ({ i: line.checkIndex, c: line.childId }))));
 
-  activations.find((a) => a.childId === "child-v0").resolve({ structured: { passed: true, reason: "vote-0-ok" }, output: [], stopReason: "completed" });
-  activations.find((a) => a.childId === "child-v1").resolve({ structured: { passed: true, reason: "vote-1-ok" }, output: [], stopReason: "completed" });
-  activations.find((a) => a.childId === "child-solo").resolve({ structured: { passed: true, reason: "solo-ok" }, output: [], stopReason: "completed" });
+  activations.find((a) => a.childId === "child-v0").resolve(verifierResult(true, "vote-0-ok"));
+  activations.find((a) => a.childId === "child-v1").resolve(verifierResult(true, "vote-1-ok"));
+  activations.find((a) => a.childId === "child-solo").resolve(verifierResult(true, "solo-ok"));
   check("两个实例都正常完成", await waitFor(() =>
     voteEngine.readState(voteId) === null && soloEngine.readState(soloId) === null, 5000), "实例未完成");
   check("归档后仍各自只保留本实例验证轨迹",

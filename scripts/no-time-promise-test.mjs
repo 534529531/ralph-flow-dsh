@@ -15,6 +15,7 @@
  *
  * 纪律（任务书 §4）：一切临时资产走 mkdtemp + 隔离 HOME。
  */
+import { verifierResult } from "./helpers/verifier-result.mjs";
 import fs from "node:fs";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
@@ -91,7 +92,7 @@ async function collectVisibleTexts(entryUrl, suffix) {
 
   // 判定落地后的完成播报
   A.sent.length = 0;
-  resolveVerify({ structured: { passed: true, reason: "ok" }, output: [], stopReason: "completed" });
+  resolveVerify(verifierResult(true, "ok"));
   await sleep(200);
   for (const m of A.sent) push(`完成播报(summary=${m?.source?.summary ?? ""})`, textOf(m));
 

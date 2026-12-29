@@ -13,6 +13,7 @@
  *
  * 纪律（任务书 §4）：临时工作区/隔离 HOME 走 mkdtemp；绝不读写真实 `~/.dsh`。
  */
+import { verifierResult } from "./helpers/verifier-result.mjs";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -154,21 +155,21 @@ console.log("== B. 提示词：投票变体 vs 单 check 变体 ==");
     { check: "需求逐条落实" }, { check: "行为真实可用" }, { check: "无遗漏边界" },
   ] };
   const base = { instId: "i", step, workflow: { name: "w", steps: [step], warnings: [] }, userTask: "任务 T", checkIndex: 1, artifactsRelDir: ".dsh/ralph-flow/artifacts/x", signal: new AbortController().signal };
-  const votingPrompt = buildCheckPrompt({ ...base, voter: { index: 2, count: 3, check: "行为真实可用" } }, true);
+  const votingPrompt = buildCheckPrompt({ ...base, voter: { index: 2, count: 3, check: "行为真实可用" } });
   check("投票提示词含「专属视角」段与该票依据", votingPrompt.includes("## 你的检查依据（专属视角）") && votingPrompt.includes("行为真实可用"));
   check("投票提示词含「你是 N 个之一」约束（照抄 opencode §8.4）", votingPrompt.includes("## 你是 3 个验证者之一"));
   check("投票提示词不泄露别的票的依据", !votingPrompt.includes("需求逐条落实") && !votingPrompt.includes("无遗漏边界"));
   check("投票提示词仍带完整本步上下文与落点", votingPrompt.includes("## 本步上下文") && votingPrompt.includes("## 落点") && votingPrompt.includes("产出.md"));
   check("投票提示词不含单 check 的段名", !votingPrompt.includes("## 检查依据\n"));
-  check("投票提示词仍要求结构化提交（不退化）", votingPrompt.includes("structured_output"));
+  check("投票提示词要求末行判定", votingPrompt.includes("<promise-check>"));
 
   const singleStep = { id: "b", do: "实现 Y", check: "单检查依据" };
-  const singlePrompt = buildCheckPrompt({ ...base, step: singleStep, workflow: { name: "w", steps: [singleStep], warnings: [] }, voter: undefined }, true);
+  const singlePrompt = buildCheckPrompt({ ...base, step: singleStep, workflow: { name: "w", steps: [singleStep], warnings: [] }, voter: undefined });
   check("单 check 提示词逐字保留「## 检查依据」段", singlePrompt.includes("## 检查依据\n单检查依据"));
   check("单 check 提示词不含投票段", !singlePrompt.includes("你是 3 个验证者之一"));
 
   let threw = false;
-  try { buildCheckPrompt({ ...base, step: { id: "c", do: "Z" }, voter: undefined }, true); } catch { threw = true; }
+  try { buildCheckPrompt({ ...base, step: { id: "c", do: "Z" }, voter: undefined }); } catch { threw = true; }
   check("既无 check 也无 voter → 明确抛错（fail-closed，不生成兜底配方）", threw);
 }
 
@@ -575,10 +576,10 @@ console.log("== N. 插件级端到端：真实链路（工具 → 引擎 → ver
   ctx.provide("commands", { register: (d) => { registered.commands.push(d); return () => {}; } });
   ctx.provide("skills", { register: (d) => { registered.skills.push(d); return () => {}; } });
   ctx.provide("subagents", {
-    getProvider: () => ({ capabilities: { outputSchema: true, agentPreset: true }, inheritsParentContext: false }),
+    getProvider: () => ({ capabilities: { agentPreset: true }, inheritsParentContext: false }),
     startActivation: async (spec) => {
       starts.push(spec);
-      return { childId: `child-${starts.length}`, result: Promise.resolve({ structured: { passed: true, reason: `第 ${starts.length} 票通过` }, output: [], stopReason: "completed" }) };
+      return { childId: `child-${starts.length}`, result: Promise.resolve(verifierResult(true, `第 ${starts.length} 票通过`)) };
     },
   });
   ctx.provide("agents", { get: (id) => (id === sid ? { id: sid, session, steer: (m) => sent.push(m), followup: (m) => sent.push(m) } : undefined) });
@@ -610,7 +611,7 @@ console.log("== N. 插件级端到端：真实链路（工具 → 引擎 → ver
   check("插件级：每票提示词含「你是 2 个验证者之一」", prompts.every((t) => t.includes("## 你是 2 个验证者之一")), prompts.map((t) => t.slice(0, 40)).join(" | "));
   check("插件级：各票只看到自己的检查依据", prompts.some((t) => t.includes("需求逐条落实") && !t.includes("行为真实可用")) && prompts.some((t) => t.includes("行为真实可用") && !t.includes("需求逐条落实")));
   check("插件级：验证者身份经 ralphflow-verifier preset 选择（单一来源）", starts.every((r) => r.agentPreset === VERIFIER_PRESET_ID && !("persona" in r) && !("toolFilter" in r)));
-  check("插件级：结构化判定契约仍启用（outputSchema）", starts.every((r) => r.outputSchema?.properties?.passed?.type === "boolean"));
+  check("插件级：每张票都使用最终回复判定", starts.every((r) => !("outputSchema" in r) && r.prompt[0].text.includes("<promise-check>")));
   const progressNotes = sent.filter((m) => /验证者 \d+\/2 (通过|不通过|重试)/.test(m.source?.summary ?? ""));
   check("插件级：每票各推一条可见进度（含 summary）", progressNotes.length === 2 && progressNotes.every((m) => m.source?.form === "notice"), JSON.stringify(progressNotes.map((m) => m.source?.summary)));
   check("插件级：全过 → 报告已归档、实例销毁", fs.existsSync(path.join(ws, ".dsh", "ralph-flow", "reports")) && fs.readdirSync(path.join(ws, ".dsh", "ralph-flow", "reports")).some((f) => f.endsWith(".md")), "no report");

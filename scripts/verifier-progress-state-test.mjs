@@ -15,6 +15,7 @@
  *   R4 外部状态目录里的执行日志不可写：只走既有 `execution_log_write_failed` 告警，
  *      判定与推进语义不变。
  */
+import { verifierResult } from "./helpers/verifier-result.mjs";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -103,7 +104,7 @@ function writeGlobalFlow(name, yaml) {
 }
 writeGlobalFlow("progress-state-probe", SINGLE_CHECK_YAML);
 
-const caps = { outputSchema: true, agentPreset: true };
+const caps = { agentPreset: true };
 /** 把验证停在「已拿到 childId、等待判定」的窗口里。 */
 function seededContext() {
   let release;
@@ -196,7 +197,7 @@ console.log("R1 轮转：小阈值下真实事件持续写入当前日志，归�
     progressOf(parseJsonl(instLog)).at(-1)?.tool === emitted.at(-1),
     JSON.stringify(progressOf(parseJsonl(instLog)).map((line) => line.tool)));
 
-  stub.release({ structured: { passed: true, reason: "rotation-ok" }, output: [], stopReason: "completed" });
+  stub.release(verifierResult(true, "rotation-ok"));
   await waitFor(() => stub.engine.readState(id) === null);
   const archived = progressPathHasAll(path.join(stub.engine.root, "reports", `${id}-execution.log`));
   check("R1 归档日志存在且无坏行", archived.parsed.exists && archived.parsed.bad === null, archived.parsed.bad ?? "(缺文件)");
@@ -226,7 +227,7 @@ console.log("R2 插件 config.stateDir：进展落外部实例日志，项目工
   check("R2 项目工作区没有 .dsh/（零污染）", !fs.existsSync(path.join(ws, ".dsh")));
   check("R2 项目工作区 git status --porcelain 为空", statusOf(ws, env) === "", statusOf(ws, env));
 
-  stub.release({ structured: { passed: true, reason: "config-state-ok" }, output: [], stopReason: "completed" });
+  stub.release(verifierResult(true, "config-state-ok"));
   await waitFor(() => stub.engine.readState(id) === null);
   const archived = progressPathHasAll(path.join(external, "reports", `${id}-execution.log`));
   check("R2 归档后外部 reports/<id>-execution.log 保留验证轨迹", archived.progress.length === 3,
@@ -256,7 +257,7 @@ console.log("R3 环境变量 RALPH_FLOW_STATE_DIR：进展落外部状态目录�
   check("R3 进展不回流工作区（项目下没有 .dsh/）", !fs.existsSync(path.join(ws, ".dsh")));
   check("R3 项目工作区 git status --porcelain 为空", statusOf(ws, env) === "", statusOf(ws, env));
 
-  stub.release({ structured: { passed: true, reason: "env-state-ok" }, output: [], stopReason: "completed" });
+  stub.release(verifierResult(true, "env-state-ok"));
   await waitFor(() => stub.engine.readState(id) === null);
   const archived = progressPathHasAll(path.join(external, "reports", `${id}-execution.log`));
   check("R3 归档后外部归档执行日志保留验证轨迹", archived.progress.length === 3,
@@ -285,7 +286,7 @@ console.log("R4 外部状态目录中的执行日志不可写：判定与推进�
   check("R4 日志不可写只经既有 execution_log_write_failed 告警",
     warns.some((w) => w.event === "execution_log_write_failed" && w.data?.event === "verifier_progress"),
     JSON.stringify(warns));
-  stub.release({ structured: { passed: true, reason: "readonly-log-ok" }, output: [], stopReason: "completed" });
+  stub.release(verifierResult(true, "readonly-log-ok"));
   check("R4 验证仍返回正确判定并正常推进到完成", await waitFor(() => stub.engine.readState(id) === null), "实例未完成");
   const report = path.join(external, "reports", `${id}.md`);
   const text = fs.existsSync(report) ? fs.readFileSync(report, "utf-8") : "";

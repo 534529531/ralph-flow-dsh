@@ -9,7 +9,7 @@
  * 只按**当前** dsh 的这套写法写，不为任何更老的 dsh 留分支 —— dsh 的破坏性改动是常态，
  * 我们的立场是跟着最新版走（作者定案）。
  *
- * Chat 呈现沿用 dsh 0.3 宿主默认：非 user 来源的 append 消息不再整行过滤，由宿主默认的
+ * Chat 呈现沿用 dsh 宿主默认：非 user 来源的 append 消息不再整行过滤，由宿主默认的
  * 上下文行或回合触发行呈现。`form: "notice"` + summary 只是人类可读摘要的来源标记。
  * 本包客户端另注册 `ralphflow-notice` 私有节点与渲染器，读取 append 日志并显式定位
  * 会话级；该节点对 `form: "notice"` 的 append 返回 `exclusive: true` 独占 Chat 目标的
@@ -17,9 +17,9 @@
  * ralphflow append 指令不做额外拦截，交给宿主默认呈现；reset 的模型面替换不会抹掉
  * 这条人类记录。
  */
-import type { ContextFormed } from "@deepseek-ai/dsh-llm";
+import type { ContextFormed } from "@deepseek-ai/dsh-llm/types";
 
-declare module "@deepseek-ai/dsh-llm" {
+declare module "@deepseek-ai/dsh-llm/types" {
   interface MessageSourceMap {
     ralphflow: { kind: "ralphflow"; uiRef?: WorkflowUiRef } & ContextFormed;
   }

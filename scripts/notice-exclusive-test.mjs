@@ -1,5 +1,5 @@
 /**
- * Chat 播报独占验收 —— **真实打包客户端 bundle + 真实 dsh 0.3 Conversation 装配**。
+ * Chat 播报独占验收 —— **真实打包客户端 bundle + 真实 dsh Conversation 装配**。
  *
  * 判据（对应工单 #51 的验收条件）：
  *   1. 一条 `form: "notice"` 的 ralphflow append 播报在 Chat 目标上只产生一个可见记录：
@@ -157,7 +157,7 @@ console.log("A. Definition 契约：独占只在 notice append 上声明");
     noticeDefinition.match(message(6, { form: "notice", source: { kind: "user", form: "notice", summary: "s" } })) === null);
 }
 
-console.log("B. 0.3 Chat 装配：一条 notice 播报只有一个可见记录");
+console.log("B. dsh Chat 装配：一条 notice 播报只有一个可见记录");
 {
   const notice = message(3, { form: "notice", summary: "🧪 验证者 1/3 · 不通过", text: "检查依据：…" });
   const { nodes, calls, visible } = assemble(noticeDefinition, [notice]);

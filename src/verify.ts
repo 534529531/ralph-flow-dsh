@@ -9,10 +9,11 @@
  *    Agent Preset 的 persona 行与插件行传入。后端必须同时声明
  *    `inheritsParentContext === false` 与 `capabilities.agentPreset === true`；
  *    不满足就 fail-closed，工作流没有任何入口影响它。
- *  - 判定 fail-closed：结构化输出优先，文本标签兜底，两者都解析不出 → infra（不计失败）。
+ *  - 判定 fail-closed：只采信正常结束的最终回复，判定缺失或歧义 → infra（不计失败）。
  *  - 只有读工具（含 bash 供取证跑测试）；bash 内的间接写是与其它版本对齐的有意接受的弱点。
  */
 import type { Context } from "@deepseek-ai/cordis";
+import type { SubagentResult } from "@deepseek-ai/dsh-subagent";
 import { stepHasCheck } from "./engine.js";
 import { assetReferenceSection, assetRootOf, placementSection } from "./asset-path.js";
 import type { StepDef, WorkflowDef, Verdict, VerifyRequest } from "./engine.js";
@@ -27,10 +28,7 @@ export const VERIFIER_PRESET_ID = "ralphflow-verifier";
  * Agent Preset 的 persona 行（`@deepseek-ai/dsh-persona`）传入，落在子代理 scope 的
  * `deployment:persona-prefix` 系统提示段。
  *
- * **切分线**：persona 只承载「你是谁、你的纪律」（独立性、只读取证、不采信自述）；本次任务的
- * 事实与**按 `wantStructured` 分支的判定提交方式**（`structured_output` 工具 /
- * `<promise-check>` 文本标记）由 `buildCheckPrompt` 承载 —— 后者是逐请求状态，
- * 搬进 persona 会让该分支失效。
+ * persona 只承载身份与取证纪律。本票事实、检查依据与判定格式由 buildCheckPrompt 提供。
  */
 export const VERIFIER_PERSONA = `你是独立验证者：按本次检查依据取证后判定，产出供执行者修复、供用户复核的结论。
 
@@ -58,7 +56,7 @@ export interface VerifyDeps {
 /** 插件配置键：验证者使用哪个 `ctx.subagents` provider。 */
 export const VERIFIER_PROVIDER_CONFIG_KEY = "verifierProvider";
 
-/** 默认验证者后端：dsh 0.3 的 `spawn`（全新上下文 + Agent Preset）。 */
+/** 默认验证者后端：dsh 的 `spawn`（全新上下文 + Agent Preset）。 */
 export const DEFAULT_VERIFIER_PROVIDER = "spawn";
 
 /**
@@ -68,7 +66,6 @@ export const DEFAULT_VERIFIER_PROVIDER = "spawn";
 const PROVIDER_WAIT_MS = 1_000;
 
 interface ProviderCapabilities {
-  outputSchema?: boolean;
   /** 子代理能否挂独立 Agent Preset（persona + 只读工具面的唯一通道）。 */
   agentPreset?: boolean;
   agentOptions?: boolean;
@@ -83,7 +80,7 @@ interface ProviderInfo {
 
 interface SubagentsFace {
   getProvider(n: string): ProviderInfo | undefined;
-  /** dsh 0.3 的唯一启动入口。 */
+  /** dsh 的唯一启动入口。 */
   startActivation?(spec: unknown): Promise<unknown>;
 }
 
@@ -99,7 +96,7 @@ export interface BackendSelection {
 /**
  * 选择独立验证者后端 —— **按配置名解析，按能力校验**。
  *
- * - provider 名来自插件配置（`verifierProvider`，默认 `spawn`）。dsh 0.3 的
+ * - provider 名来自插件配置（`verifierProvider`，默认 `spawn`）。dsh 的
  *   `SubagentRuntime` 已删除 `list()`：宿主自己的委派插件也按配置名 + `getProvider()`
  *   解析，不认识的名字等 `subagent/provider-added`（有上限）。
  * - 只接受 `inheritsParentContext === false` 的 provider（全新上下文）。**绝不**回退到
@@ -190,16 +187,8 @@ function waitForProvider(
   });
 }
 
-function supportsOutputSchema(ctx: Context, name: string): boolean {
-  try {
-    return subagents(ctx).getProvider(name)?.capabilities?.outputSchema === true;
-  } catch {
-    return false;
-  }
-}
-
 /** CHECK 提示词构造（导出供测试直接断言 §1.3 的 desc/交付物/产出目录） */
-export function buildCheckPrompt(req: VerifyRequest, wantStructured: boolean): string {
+export function buildCheckPrompt(req: VerifyRequest): string {
   // 本函数**只在有检查依据时被调用**：单 `check` 用 `step.check`，多验证者投票用 `req.voter.check`。
   // 传入两者都没有的步骤是引擎缺陷，必须明确失败：静默产出通用配方会让校验形同虚设。
   if (!req.voter && !stepHasCheck(req.step)) {
@@ -253,61 +242,30 @@ export function buildCheckPrompt(req: VerifyRequest, wantStructured: boolean): s
     "## 取证",
     "在**当前工作区**取证（读文件、跑命令、搜索），逐条核对。",
     "逐条给结论与证据（位置、命令及结果），区分已证实与未验证。",
-    "reason 必须自包含：写阻塞项、判据、证据与修复目标；通过时概括。",
-    wantStructured
-      // 原生结构化输出可用：判定由 structured_output 工具承载，不需要文本标签。
-      ? "先写取证与结论，最后**调用 `structured_output`** 提交判定（passed / reason）；只调用一次。"
-      // 降级路径：provider 不支持 outputSchema 时才要求文本标签。
-      : "先写取证过程与结论，最后一行单独输出 `<promise-check>true</promise-check>`（通过）或 `<promise-check>false</promise-check>`（不通过）。",
+    "通过时概括依据，未通过时写明阻塞项与修复目标。",
+    "在最终回复的最后一行单独写一个判定标记，通过写 `<promise-check>true</promise-check>`，未通过写 `<promise-check>false</promise-check>`。",
   ];
   return parts.join("\n");
 }
 
-/** 验证者判定解析：结构化优先，文本标签兜底，解析不出 → infra（fail-closed） */
-export function parseVerdict(raw: { structured?: unknown; output?: unknown; stopReason?: string }, stepId: string, checkIndex: number): Verdict {
-  const ts = new Date().toISOString();
-  const base = { check_index: checkIndex, step_id: stepId, ts };
-
-  if (raw.structured && typeof raw.structured === "object") {
-    const s = raw.structured as { passed?: unknown; reason?: unknown };
-    if (typeof s.passed === "boolean") {
-      return { ...base, status: s.passed ? "passed" : "failed", reason: typeof s.reason === "string" ? s.reason.slice(0, 2000) : (s.passed ? "通过" : "不通过") };
-    }
+/** 非正常结束时 output 可能只包含部分回复，不能用来判定。 */
+export function parseVerdict(raw: SubagentResult, stepId: string, checkIndex: number): Verdict {
+  const base = { check_index: checkIndex, step_id: stepId, ts: new Date().toISOString() };
+  if (raw.stopReason !== "completed") {
+    return { ...base, status: "infra", reason: `验证者未正常结束（stopReason=${raw.stopReason}）。` };
   }
-  const text = extractText(raw.output);
-  if (!text) {
-    return { ...base, status: "infra", reason: `验证者没有返回可解析的判定（stopReason=${String(raw.stopReason)}）。` };
+  const text = extractText(raw.output).trim();
+  const marker = /(?:^|\n)[ \t]*<promise-check>[ \t]*(true|false)[ \t]*<\/promise-check>$/i.exec(text);
+  if (!marker || /<promise-check>/i.test(text.slice(0, marker.index))) {
+    return { ...base, status: "infra", reason: "验证者的最终回复需要在末行给出唯一的判定标记。" };
   }
-  const m = text.match(/<promise-check>\s*(true|false)\s*<\/promise-check>/i);
-  if (m) {
-    const passed = m[1]!.toLowerCase() === "true";
-    return { ...base, status: passed ? "passed" : "failed", reason: text.replace(/<promise-check>.*<\/promise-check>/is, "").trim().slice(0, 2000) || (passed ? "通过" : "不通过") };
-  }
-  // JSON 兜底（部分模型更愿意给 JSON）
-  const jsonm = text.match(/\{\s*"passed"\s*:\s*(true|false)\s*[^}]*\}/i);
-  if (jsonm) {
-    try {
-      const j = JSON.parse(jsonm[0]) as { passed: boolean; reason?: string };
-      if (typeof j.passed === "boolean") {
-        return { ...base, status: j.passed ? "passed" : "failed", reason: (j.reason ?? (j.passed ? "通过" : "不通过")).slice(0, 2000) };
-      }
-    } catch {}
-  }
-  return { ...base, status: "infra", reason: "验证者返回了文本但无法解析出判定标签（fail-closed，不计失败）。" };
+  const passed = marker[1]!.toLowerCase() === "true";
+  const reason = text.slice(0, marker.index).trim().slice(0, 2000);
+  return { ...base, status: passed ? "passed" : "failed", reason: reason || (passed ? "通过" : "不通过") };
 }
 
-function extractText(output: unknown): string {
-  if (typeof output === "string") return output;
-  if (Array.isArray(output)) {
-    return output
-      .map((b) => (b && typeof b === "object" && "type" in b && b.type === "text" && typeof (b as { text?: unknown }).text === "string" ? (b as { text: string }).text : ""))
-      .filter(Boolean)
-      .join("\n");
-  }
-  if (output && typeof output === "object" && "text" in output && typeof (output as { text: unknown }).text === "string") {
-    return (output as { text: string }).text;
-  }
-  return "";
+function extractText(output: SubagentResult["output"]): string {
+  return output.filter(block => block.type === "text").map(block => block.text).join("\n");
 }
 
 /**
@@ -423,7 +381,7 @@ async function startWaitingForSlot<T>(signal: AbortSignal | undefined, start: ()
 /** `SubagentActivation` 的最小生命周期面：`result` 等判定，`dispose()` 承担发布后取消。 */
 interface ActivationHandle {
   childId?: unknown;
-  result?: Promise<unknown>;
+  result?: Promise<SubagentResult>;
   dispose?: () => unknown;
 }
 
@@ -495,7 +453,6 @@ export async function runVerifier(deps: VerifyDeps, req: VerifyRequest): Promise
   // 这里不再自己解析 YAML 里的 model 形态——归一化只有一处，三端语义才一致。
   // 没有覆盖时不传 agentOptions：宿主 resolveChildAgentOptions 继承父级 provider/model。
   const model = req.model;
-  const wantStructured = supportsOutputSchema(ctx, name);
 
   const agentOptions: Record<string, string> = {};
   if (model?.providerID) agentOptions.provider = model.providerID;
@@ -519,12 +476,11 @@ export async function runVerifier(deps: VerifyDeps, req: VerifyRequest): Promise
     // ⚠️ 这一句**必须留在 try 内**：`buildCheckPrompt` 对既无 `check` 又无投票票的步骤**明确抛错**，
     // 该抛错要由下面的 catch 统一转成 infra 判定 —— 挪到 try 外会让「无检查依据被误委派」
     // 从 fail-closed 退化成未捕获异常。
-    const promptText = buildCheckPrompt(req, wantStructured);
+    const promptText = buildCheckPrompt(req);
     logSafe(req, "info", "verifier_prompt", {
       step: req.step.id,
       checkIndex: req.checkIndex,
       backend: name,
-      structured: wantStructured,
       model: model?.providerID && model?.modelID ? `${model.providerID}/${model.modelID}` : null,
       prompt: promptText,
     });
@@ -539,17 +495,9 @@ export async function runVerifier(deps: VerifyDeps, req: VerifyRequest): Promise
     if (req.ownerSession) {
       try { parent = (ctx.agents as { get(id: string): unknown }).get(req.ownerSession); } catch {}
     }
-    const outputSchema = wantStructured
-      ? {
-        type: "object",
-        properties: { passed: { type: "boolean" }, reason: { type: "string" } },
-        required: ["passed", "reason"],
-        additionalProperties: false,
-      }
-      : undefined;
     const svc = subagents(ctx);
 
-    // dsh 0.3：persona 与只读工具面都声明在 `ralphflow-verifier` preset 里，
+    // persona 与只读工具面都声明在 `ralphflow-verifier` preset 里，
     // 这里只选 preset；Agent Preset 也是验证者身份的唯一通道。
     const activation = svc.startActivation;
     if (typeof activation !== "function") {
@@ -557,14 +505,10 @@ export async function runVerifier(deps: VerifyDeps, req: VerifyRequest): Promise
     }
     // 必须绑定：这是服务方法，内部用 this（expectProvider 等）；解构后裸调用会丢 this。
     const startActivation = activation.bind(svc);
-    // dsh 0.3（>=0.3.0-rc.1）的 SubagentActivationSpec 是拍平形状：
-    // { provider, label, parent, prompt, … , signal, delivery }。本包只支持 0.3 宿主，
-    // 不再为 0.2.x 维护 request 嵌套镜像；新增请求字段只改这一处。
     const activationRequest = {
       ...(parent === undefined ? {} : { parent }),
       prompt,
       agentPreset: VERIFIER_PRESET_ID,
-      ...(outputSchema === undefined ? {} : { outputSchema }),
       ...(Object.keys(agentOptions).length === 0 ? {} : { agentOptions }),
     };
     const spec = {
@@ -585,7 +529,7 @@ export async function runVerifier(deps: VerifyDeps, req: VerifyRequest): Promise
     if (verifierChildId) unsubscribe = subscribeVerifierProgress(ctx, req, verifierChildId);
     if (!run.result) throw new Error("验证者启动句柄缺少 result，无法等待判定。");
     // 原生等待：与 dsh-tool-subagent（宿主自己的委派工具）同款 —— 直接 await run.result，
-    // 由宿主决定子代理何时结束。发布后的取消经上面的 dispose() 生效（dsh 0.3 契约）。
+    // 由宿主决定子代理何时结束。发布后的取消经上面的 dispose() 生效。
     const settled = await run.result;
     // 取消可能恰在结果落定前触发：信号已中止时一律按基础设施故障收口，绝不生成通过判定。
     if (req.signal.aborted) {
@@ -597,18 +541,15 @@ export async function runVerifier(deps: VerifyDeps, req: VerifyRequest): Promise
         ts: new Date().toISOString(),
       };
     }
-    // §3.2 可复盘证据之二：**验证者返回的原始输出**（解析前的原文 + stopReason + 结构化结果）。
-    // 判定原文（reason）由引擎在落账时写进日志；这里额外留下解析的输入，
-    // 解析逻辑本身出问题时才复盘得动（解析失败只写日志、不改判定）。
-    const raw = (settled ?? {}) as { structured?: unknown; output?: unknown; stopReason?: string };
+    // 诊断信息与模型输出分开记录，只有正常完成的回复参与判定。
     logSafe(req, "info", "verifier_result", {
       step: req.step.id,
       checkIndex: req.checkIndex,
-      stopReason: raw.stopReason ?? null,
-      structured: raw.structured ?? null,
-      output: typeof raw.output === "string" ? raw.output : extractText(raw.output),
+      stopReason: settled.stopReason,
+      diagnostic: settled.diagnostic,
+      output: extractText(settled.output),
     });
-    return parseVerdict(settled as { structured?: unknown; output?: unknown; stopReason?: string }, req.step.id, req.checkIndex);
+    return parseVerdict(settled, req.step.id, req.checkIndex);
   } catch (e) {
     const aborted = req.signal.aborted;
     return {

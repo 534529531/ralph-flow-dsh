@@ -15,6 +15,7 @@
  * 为什么发布也要有测试：验收条件里「无破坏性变更」「包里有能力」都是可机读的事，
  * 靠人记得逐条核对就会漂。这里把它们变成 fail-closed 的断言。
  */
+import host from "@deepseek-ai/dsh/package.json" with { type: "json" };
 import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
@@ -75,7 +76,7 @@ const EXPECTED_FILES = ["lib", "workflows", "cordis.patch.yml", "README.md", "sk
 check("发布 files 清单收敛为构建产物 + 单一工作流资产", sameJson([...(pkg.files ?? [])].sort(), [...EXPECTED_FILES].sort()), JSON.stringify(pkg.files));
 
 /** Current host line this package targets; no legacy 0.x branch is kept. */
-const HOST_VERSION = "0.3.0-rc.1";
+const HOST_VERSION = host.version;
 const DSH_PEER_RANGE = HOST_VERSION;
 const EXPECTED_PEERS = [
   "@deepseek-ai/cordis", "@deepseek-ai/dsh-agent", "@deepseek-ai/dsh-llm", "@deepseek-ai/dsh-tools",
@@ -87,7 +88,7 @@ const EXPECTED_PEERS = [
   "@deepseek-ai/dsh-client-ui-primitives", "@deepseek-ai/dsh-client-ui-sidebar-right",
 ];
 check("peer 依赖包集合未变", sameJson(Object.keys(pkg.peerDependencies ?? {}).sort(), [...EXPECTED_PEERS].sort()), JSON.stringify(Object.keys(pkg.peerDependencies ?? {})));
-check("cordis peer 范围对齐 0.3 宿主线", pkg.peerDependencies?.["@deepseek-ai/cordis"] === "^4.2.0", pkg.peerDependencies?.["@deepseek-ai/cordis"]);
+check("cordis peer 范围对齐 0.4 宿主线", pkg.peerDependencies?.["@deepseek-ai/cordis"] === "^4.3.0", pkg.peerDependencies?.["@deepseek-ai/cordis"]);
 check(`其余宿主 peer 范围对齐 ${HOST_VERSION}`, EXPECTED_PEERS.filter((n) => n !== "@deepseek-ai/cordis").every((n) => pkg.peerDependencies?.[n] === DSH_PEER_RANGE));
 check("全部 peer 仍标记 optional（不触发自动补装）", Object.values(pkg.peerDependenciesMeta ?? {}).every((m) => m?.optional === true) && Object.keys(pkg.peerDependenciesMeta ?? {}).length === EXPECTED_PEERS.length);
 
@@ -102,14 +103,14 @@ check("dsh 客户端插件装配面保持注入集合，external 只走 UI 原�
   && pkg.dsh?.client?.platform === "web",
   JSON.stringify(pkg.dsh?.client));
 
-// 0.3 宿主准入：engines.dsh 是唯一判据，必须接受目标宿主、拒绝旧 0.2 宿主并给出最低版本原因。
-check("engines.dsh 声明 0.3 宿主线", pkg.engines?.dsh === `^${HOST_VERSION}`, JSON.stringify(pkg.engines));
-check("宿主兼容门禁接受 0.3.0-rc.1", evaluatePluginCompatibility(pkg, {}, HOST_VERSION) === undefined);
+// 0.4 宿主准入：engines.dsh 是唯一判据，必须接受目标宿主、拒绝旧 0.2 宿主并给出最低版本原因。
+check("engines.dsh 声明 0.4 宿主线", pkg.engines?.dsh === `^${HOST_VERSION}`, JSON.stringify(pkg.engines));
+check("宿主兼容门禁接受已安装的 dsh", evaluatePluginCompatibility(pkg, {}, HOST_VERSION) === undefined);
 const admittedLegacy = evaluatePluginCompatibility(pkg, {}, "0.2.1-rc.5");
 check("宿主兼容门禁拒绝 dsh 0.2.x 并给出 engines.dsh 最低版本原因",
   admittedLegacy?.requirements?.["engines.dsh"] === `^${HOST_VERSION}`,
   JSON.stringify(admittedLegacy));
-check("全部宿主 devDependency 与 peerDependency 指向 0.3.0-rc.1",
+check("全部宿主 devDependency 与 peerDependency 对齐已安装的 dsh",
   [...Object.keys(pkg.peerDependencies ?? {}), ...Object.keys(pkg.devDependencies ?? {})]
     .filter((n) => n.startsWith("@deepseek-ai/dsh-"))
     .every((n) => (pkg.peerDependencies?.[n] ?? pkg.devDependencies?.[n]) === HOST_VERSION),

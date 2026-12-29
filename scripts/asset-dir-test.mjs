@@ -234,7 +234,7 @@ async function main() {
     check("CHECK 走到独立验证者", got && Boolean(req));
     if (req) {
       check("验证请求带资产的入口文件路径（由引擎给出）", req.assetPath === path.join(flowDir, "workflow.yaml"), req.assetPath);
-      const checkText = buildCheckPrompt(req, true);
+      const checkText = buildCheckPrompt(req);
       const checkRoot = injectedRoot(checkText);
       check("CHECK 注入同一个参考根", checkRoot === flowDir, checkRoot);
       check("验证者按 CHECK 的参考根读得到同一份资源",
@@ -343,7 +343,7 @@ async function main() {
     await waitFor(() => verifyRequests.some((item) => item.workflow?.name === "global-flow"));
     const req = verifyRequests.find((item) => item.workflow?.name === "global-flow");
     check("用户级 Flow 的 CHECK 也拿到同一个参考根",
-      Boolean(req) && injectedRoot(buildCheckPrompt(req, true)) === globalFlowDir, req?.assetPath);
+      Boolean(req) && injectedRoot(buildCheckPrompt(req)) === globalFlowDir, req?.assetPath);
     await settle();
   }
 
@@ -382,7 +382,7 @@ async function main() {
     check("子步骤 CHECK 请求带子资产的入口文件",
       got && req.assetPath === path.join(childFlowDir, "workflow.yaml"), req?.assetPath);
     if (req) {
-      const checkText = buildCheckPrompt(req, true);
+      const checkText = buildCheckPrompt(req);
       check("子步骤 CHECK 与 DO 拿到同一个子资产参考根", injectedRoot(checkText) === childFlowDir, injectedRoot(checkText));
       check("子步骤验证者按参考根读得到同一份 notes.md",
         readRelative(childFlowDir, "notes.md").includes("子工作流约定"), childFlowDir);

@@ -621,7 +621,7 @@ const votes = (v, count = LOOP_VOTERS) => Array.from({ length: count }, () => ({
   const prompt = buildCheckPrompt({
     instId: "inst-1", step, workflow: wf, userTask: "任务",
     checkIndex: 0, artifactsRelDir: ".dsh/ralph-flow/artifacts/inst-1", signal: new AbortController().signal,
-  }, true);
+  });
   check("CHECK 含步骤 desc", prompt.includes("## 本步上下文") && prompt.includes("写文档"));
   check("CHECK 含交付物（DO 的承诺）", prompt.includes("交付物") && prompt.includes("x.md + summary.md"));
   check("CHECK 含落点（工作区相对路径）", prompt.includes("## 落点") && prompt.includes("`.dsh/ralph-flow/artifacts/inst-1/`"), prompt);
@@ -792,7 +792,7 @@ const votes = (v, count = LOOP_VOTERS) => Array.from({ length: count }, () => ({
   const checkPrompt = buildCheckPrompt({
     instId: "guide-input", step: inp.def.steps[0], workflow: inp.def, userTask: "任务",
     checkIndex: 0, artifactsRelDir: ".dsh/ralph-flow/artifacts/guide-input", signal: new AbortController().signal,
-  }, true);
+  });
   check("CHECK 提示词含 input（指引所述一致）", checkPrompt.includes("输入标记I"));
   // 行为侧 5：A1 —— 指引声称支持 check_model 与两形态 model，行为必须一致
   check("指引提到 check_model", AUTHORING_GUIDE.includes("check_model"));
@@ -996,10 +996,10 @@ const votes = (v, count = LOOP_VOTERS) => Array.from({ length: count }, () => ({
     checkIndex: 0, artifactsRelDir: ".dsh/ralph-flow/artifacts/x", signal: new AbortController().signal,
   });
   let threw = null;
-  try { buildCheckPrompt(reqOf({ id: "a", do: "X" }), true); } catch (e) { threw = e; }
+  try { buildCheckPrompt(reqOf({ id: "a", do: "X" })); } catch (e) { threw = e; }
   check("17c 无 check 的步骤 → buildCheckPrompt 明确抛错（不静默产出兜底配方）",
     !!threw && String(threw.message).includes("check"), String(threw));
-  const okPrompt = buildCheckPrompt(reqOf({ id: "a", do: "X", check: "检查 x.md" }), true);
+  const okPrompt = buildCheckPrompt(reqOf({ id: "a", do: "X", check: "检查 x.md" }));
   check("17c 有 check 的步骤照常构造 CHECK 提示词（回归）",
     okPrompt.includes("## 检查依据") && okPrompt.includes("检查 x.md"));
   const verifySrc = fs.readFileSync(new URL("../src/verify.ts", import.meta.url), "utf-8");

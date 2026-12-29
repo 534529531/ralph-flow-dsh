@@ -3,6 +3,7 @@
  * 过滤且有 summary 渲染器。字段正确但渲染半边缺失时，同一断言必须失败。
  * 真 dsh web 的 DOM / 刷新 / reset 证据见 ui-notice-web.mjs 与 evidence/ui-notice.md。
  */
+import { verifierResult } from "./helpers/verifier-result.mjs";
 import assert from "node:assert/strict";
 import { loadNoticeClient, isVisibleChatNode } from "./helpers/notice-client.mjs";
 import fs from "node:fs";
@@ -43,8 +44,8 @@ function mkEnv(ws, sid) {
   ctx.provide("commands", { register: (d) => { registered.commands.push(d); return () => {}; } });
   ctx.provide("skills", { register: (d) => { registered.skills.push(d); return () => {}; } });
   ctx.provide("subagents", {
-    getProvider: () => ({ capabilities: { outputSchema: true, agentPreset: true }, inheritsParentContext: false }),
-    startActivation: async () => ({ childId: "c", result: Promise.resolve({ structured: { passed: true, reason: "ok" }, output: [], stopReason: "completed" }) }),
+    getProvider: () => ({ capabilities: { agentPreset: true }, inheritsParentContext: false }),
+    startActivation: async () => ({ childId: "c", result: Promise.resolve(verifierResult(true, "ok")) }),
   });
     ctx.provide("agentPresets", { register: async () => async () => {} });
 ctx.provide("agents", { get: (id) => agents.get(id) });
@@ -143,7 +144,7 @@ console.log("\nU3 暂停 / 审查门 / 返工：都必须对用户可见");
   ctx.provide("commands", { register: (d) => { registered.commands.push(d); return () => {}; } });
   ctx.provide("skills", { register: (d) => { registered.skills.push(d); return () => {}; } });
   ctx.provide("subagents", {
-    getProvider: () => ({ capabilities: { outputSchema: true, agentPreset: true }, inheritsParentContext: false }),
+    getProvider: () => ({ capabilities: { agentPreset: true }, inheritsParentContext: false }),
     startActivation: async () => ({ childId: "c", result: Promise.resolve({ output: [], stopReason: "aborted" }) }),
   });
   ctx.provide("agents", { get: (id) => (id === sid ? agent : undefined) });

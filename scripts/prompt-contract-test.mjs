@@ -20,7 +20,7 @@ const engine = createEngine(root, {
   deliverNotice: () => true,
   resetSurface: async (_sid, request) => { resets.push(request); return { ok: true }; },
   verify: async (req) => {
-    checks.push(buildCheckPrompt(req, true));
+    checks.push(buildCheckPrompt(req));
     return {
       status: req.workflow.name === "loop" ? "failed" : "passed",
       reason: req.workflow.name === "loop" ? (loopSubmission === 1 ? "局部问题：寻路卡住" : "采集与战斗仍未完成") : "controlled",
@@ -59,7 +59,8 @@ try {
   assert(propose.includes("proposal.md（本实例产出目录，含需求与已确认决定）"));
   assert(propose.includes("用户新反馈时先更新 proposal.md"));
   assert(propose.includes("交卷后引擎接手"));
-  assert(checks[0].includes("reason 必须自包含"));
+  assert(checks[0].includes("逐条给结论与证据") && checks[0].includes("阻塞项与修复目标"));
+  assert(checks[0].includes("<promise-check>true</promise-check>") && checks[0].includes("<promise-check>false</promise-check>"));
   assert(!checks[0].includes("explore complete"));
   assert(fs.readFileSync(`${artifactDir}/proposal.md`, "utf8").includes("保留现有 API"));
   assert(engine.onSubmit("owner", "propose complete").ok); await settle();

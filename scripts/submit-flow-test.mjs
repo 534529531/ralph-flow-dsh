@@ -6,6 +6,7 @@
  *
  * 用真实 apply() + 真实 Session，宿主服务用最小 stub。
  */
+import { verifierResult } from "./helpers/verifier-result.mjs";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -41,8 +42,8 @@ function mkEnv(ws) {
   ctx.provide("commands", { register: (d) => { registered.commands.push(d); return () => {}; } });
   ctx.provide("skills", { register: (d) => { registered.skills.push(d); return () => {}; } });
   ctx.provide("subagents", {
-    getProvider: () => ({ capabilities: { outputSchema: true, agentPreset: true }, inheritsParentContext: false }),
-    startActivation: async () => ({ childId: "c", result: Promise.resolve({ structured: { passed: true, reason: "ok" }, output: [], stopReason: "completed" }) }),
+    getProvider: () => ({ capabilities: { agentPreset: true }, inheritsParentContext: false }),
+    startActivation: async () => ({ childId: "c", result: Promise.resolve(verifierResult(true, "ok")) }),
   });
     ctx.provide("agentPresets", { register: async () => async () => {} });
 ctx.provide("agents", { get: (id) => agents.get(id) });

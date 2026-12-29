@@ -143,7 +143,7 @@ const cp = buildCheckPrompt({
   voter,
   artifactsRelDir: rel,
   signal: new AbortController().signal,
-}, true);
+});
 const cpSec = sections(cp);
 const cpArt = cpSec.get("本步上下文") ?? "";
 const cpPlace = cpSec.get("落点") ?? "";

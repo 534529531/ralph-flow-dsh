@@ -9,6 +9,7 @@
  * 本文件只提供「假宿主」与文本小工具，**不含任何断言**：它不是测试，是脚手架
  * （放在 helpers/ 子目录里，不会被 `scripts/*.mjs` 的用例遍历跑到）。
  */
+import { verifierResult } from "./verifier-result.mjs";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -17,7 +18,7 @@ import { buildSessionHeader, checkSessionLog } from "@deepseek-ai/dsh-session";
 import { Session } from "@deepseek-ai/dsh-session-store";
 import { ArraySessionData } from "@deepseek-ai/dsh-session-data";
 
-/** Construct a real 0.3 Session over in-memory data, with the host's create-mode validation. */
+/** Construct a real dsh Session over in-memory data, with the host's create-mode validation. */
 export function createTestSession(sid, ws) {
   const header = buildSessionHeader(sid, { cwd: ws });
   const data = new ArraySessionData(checkSessionLog(sid, header, [], 0, "create"), {
@@ -58,9 +59,9 @@ export function mkEnv(ws, sid, opts = {}) {
   // 用**真** registry 做的取证在 scripts/skills-surface-test.mjs）。
   ctx.provide("skills", { register: (d) => { registered.skills.push(d); return () => {}; } });
   ctx.provide("subagents", {
-    getProvider: () => ({ capabilities: { outputSchema: true, agentPreset: true }, inheritsParentContext: false }),
+    getProvider: () => ({ capabilities: { agentPreset: true }, inheritsParentContext: false }),
     startActivation: opts.start
-      ?? (async () => ({ childId: "child", result: Promise.resolve({ structured: { passed: true, reason: "ok" }, output: [], stopReason: "completed" }) })),
+      ?? (async () => ({ childId: "child", result: Promise.resolve(verifierResult(true, "ok")) })),
   });
     ctx.provide("agentPresets", { register: async () => async () => {} });
 ctx.provide("agents", { get: (id) => agents.get(id) });

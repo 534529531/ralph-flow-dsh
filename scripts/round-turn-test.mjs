@@ -19,6 +19,7 @@
  *
  * R3【负对照】把 `followup` 还原成修复前的 `steer` → 同一条判据必然为假（回合被续上）。
  */
+import { verifierResult } from "./helpers/verifier-result.mjs";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -136,10 +137,10 @@ async function runScenario(entryUrl, label) {
 
   ctx.llm.registerAdapter(["stub"], mkStubAdapter());
   ctx.provide("subagents", {
-    getProvider: () => ({ capabilities: { outputSchema: true, agentPreset: true }, inheritsParentContext: false }),
+    getProvider: () => ({ capabilities: { agentPreset: true }, inheritsParentContext: false }),
     startActivation: async () => ({
       childId: "verifier",
-      result: Promise.resolve({ structured: { passed: true, reason: "ok" }, output: [], stopReason: "completed" }),
+      result: Promise.resolve(verifierResult(true, "ok")),
     }),
   });
   ctx.provide("commands", { register: () => () => {} });

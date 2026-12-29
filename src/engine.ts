@@ -1110,7 +1110,7 @@ export interface EnginePorts {
   /**
    * **指令**投递给主会话（插件消息 + 唤醒）。用于「要模型干活」的一切投递。
    * `summary` 是给**用户看**的一行摘要：本包客户端按 `source.form === "notice"` + `summary`
-   * 渲染成不展开就能读的 notice 行；省略则不匹配播报节点，交给宿主 0.3 默认的
+   * 渲染成不展开就能读的 notice 行；省略则不匹配播报节点，交给宿主默认的
    * 上下文行或回合触发行呈现。
    *
    * `opts.dedupe === false` 表示**引擎自驱的投递**（DO / 推进 / 重置告知等）不去重：
@@ -4106,9 +4106,7 @@ export function createEngine(projectDir: string, ports: EnginePorts, runtime: Ru
    * 主会话交卷（三时刻①）。
    *
    * 交卷 = 模型**调用 `ralphflow_submit` 工具**（dsh 原生的完成方式：工具调用是事实，
-   * 不是对模型自由文本做正则猜测）。宿主自己的结构化输出就是这么做的
-   * （dsh-subagent-in-process-driver 注册 structured_output 工具，模型调用即完成，
-   * 工具结果带 concludesTurn 由机器结束回合）。
+   * 由工具结果结束回合）。
    *
    * 返回 ToolResult：把「已受理 / 不能重复交卷 / 没有活跃实例」直接回给模型，
    * 而不是像文本标记那样静默失败。

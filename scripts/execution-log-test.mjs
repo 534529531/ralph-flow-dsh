@@ -16,6 +16,7 @@
  * 纪律：一律 `mkdtempSync` 造工作区 + 隔离 `process.env.HOME`；
  * **绝不** `rmSync` 真实工作区或真实 `.dsh/` 路径（只删自己 mkdtemp 出来的目录）。
  */
+import { verifierResult } from "./helpers/verifier-result.mjs";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -133,10 +134,10 @@ console.log("L1 运行期 JSONL → 归档 → 报告指路 → 可复盘（验�
   const sentPrompts = [];
   const REASON = `验收判定原文：逐条核对通过 ✓\n第二行必须原样保留-${"长".repeat(400)}-END`;
   ctx.provide("subagents", {
-    getProvider: () => ({ capabilities: { outputSchema: true, agentPreset: true }, inheritsParentContext: false }),
+    getProvider: () => ({ capabilities: { agentPreset: true }, inheritsParentContext: false }),
     startActivation: async (spec) => {
       sentPrompts.push(spec.prompt?.[0]?.text ?? null);
-      return { childId: "child", result: Promise.resolve({ structured: { passed: true, reason: REASON }, output: [], stopReason: "completed" }) };
+      return { childId: "child", result: Promise.resolve(verifierResult(true, REASON)) };
     },
   });
   ctx.provide("tools", { schemas: () => [] });

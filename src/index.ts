@@ -30,7 +30,7 @@ export const inject = ["tools", "commands", "skills", "subagents", "agents", "se
  * 插件配置。
  *
  * `verifierProvider` 是验证者委派使用的 `ctx.subagents` provider 名，默认 `spawn`
- * （dsh 0.3 的全新上下文 + Agent Preset 后端）。键名带 `verifier` 前缀：本仓已有工作流的**模型**
+ * （dsh 的全新上下文 + Agent Preset 后端）。键名带 `verifier` 前缀：本仓已有工作流的**模型**
  * provider（`check_model` 的 `providerID`），单叫 `provider` 会让两件事共用一个词。
  */
 export interface Config {
@@ -176,7 +176,7 @@ export function apply(ctx: Context, config: Config = {}): void {
    *   · {@link deliverNotice} **播报** = 给人看的记录（验证进度、判定、暂停/完成）→ 直接 append。
    *
    * `source.form` 决定 context 内容的展开方式，不再决定 Chat 是否收录这一行：
-   * dsh 0.3 默认把非 user 来源的 append 消息渲染成上下文行。本包客户端把带 notice +
+   * dsh 默认把非 user 来源的 append 消息渲染成上下文行。本包客户端把带 notice +
    * summary 的 append 日志另投影为会话级 `ralphflow-notice` 节点，并对该事件声明独占，
    * 才让每条播报在 Chat 恰好一条记录（不出现私有渲染器与宿主上下文行的双份）。
    * 没有 summary 的内部指令不匹配该客户端 Definition，交给宿主默认呈现。

@@ -29,7 +29,7 @@
 
 1. 引擎按能力选择后端，拉起一个**全新会话**的验证者子代理。
 2. 验证者自主探索工作区，按检查依据取证评估——它完全没看过 DO 阶段的对话。
-3. 判定经程序通道返回：优先原生结构化输出（`structured_output`），provider 不支持时降级为 `<promise-check>true|false</promise-check>` 文本标签。
+3. 验证者在最终回复中给出证据与结论，末行单独写一个 `<promise-check>` 判定标记。
 4. 引擎处理判定：要么推进（`on_pass`），要么带失败理由返工（`on_fail`）。
 5. 进度播报（「验证者 i/N 通过 / 不通过」、判定结论、暂停/完成告知）**直接落在会话时间线上**（你马上看得到），但**不会唤醒本会话**——空闲的保持空闲，正在收尾的回合也不会被续上。只有「要模型干活」的指令（下一步 DO、要转达的话、交卷提醒）才唤醒驱动器。分类台账见 [投递分类台账](https://github.com/534529531/ralph-flow-dsh/blob/main/docs/v2/delivery-classification.md)。
 
@@ -47,7 +47,7 @@
 
 ralphflow 为什么成立，只有两句话：
 
-> **T1 · 裁判权在独立会话**——判定只可能产生于一个与执行者互不可见的会话。它看不到执行者的自我辩护；判定经程序通道（结构化契约）返回；执行者无法转述、伪造、污染判定。
+> **T1 · 裁判权在独立会话**——判定只可能产生于一个与执行者互不可见的会话。它看不到执行者的自我辩护；引擎从验证会话的最终回复中读取判定；执行者无法转述、伪造、污染判定。
 >
 > **T2 · 推进的决定权在机械程序**——是否推进、回退、暂停，只由一段不读模型脸色、不可被说服的程序，根据判定与规则算出。模型可以干活、可以认错，但**不能声称自己通过**。
 
@@ -78,7 +78,7 @@ ralphflow 为什么成立，只有两句话：
 
 ### 判定 fail-closed
 
-判定解析顺序：结构化输出 → `<promise-check>` 文本 → JSON 兜底 → **都没有 = `infra`**。任何解析失败都绝不 passed。
+引擎仅在子代理正常结束（`stopReason: completed`）时读取[末行判定](custom-workflows.md#完成标记)。回复中断、标记缺失或出现多个标记都按验证基础设施故障（`infra`）处理，不计返工次数。
 
 ### 验证者看不到执行者的自述（T1 硬规则）
 
@@ -233,7 +233,7 @@ check_voting 条目 model  >  步骤 check_model  >  全局 adversarial_check.mo
 | `session/event`（`assistant/message`） | 助手输出消息 | 记录助手文本，供审查门改稿重交去重 |
 | `session/created` | 新会话创建 | 按其项目根补登记动态工作流快捷**技能**（`/ralphflow-<工作流>`） |
 
-播报仍以 `{kind: "ralphflow", form: "notice", summary}` append 到会话。dsh 0.3 默认把非 user 来源的 append 消息渲染成上下文行；本包客户端另注册 `ralphflow-notice` 私有节点与 `conversation.chat.node` 渲染器，并对 `form: "notice"` 的 append 事件声明 `exclusive: true` 独占 Chat 目标的事件生成，因此每条播报恰好一条可见记录，不再出现私有渲染器与宿主上下文行的双份。节点明确定位会话级，默认展示摘要、可展开全文；非 notice 的 ralphflow append 指令则不做额外拦截，交给宿主默认呈现。它读 append 日志，reset 后人类时间线保留旧记录，模型仍读替换后的 surface。
+播报仍以 `{kind: "ralphflow", form: "notice", summary}` append 到会话。dsh 默认把非 user 来源的 append 消息渲染成上下文行；本包客户端另注册 `ralphflow-notice` 私有节点与 `conversation.chat.node` 渲染器，并对 `form: "notice"` 的 append 事件声明 `exclusive: true` 独占 Chat 目标的事件生成，因此每条播报恰好一条可见记录，不再出现私有渲染器与宿主上下文行的双份。节点明确定位会话级，默认展示摘要、可展开全文；非 notice 的 ralphflow append 指令则不做额外拦截，交给宿主默认呈现。它读 append 日志，reset 后人类时间线保留旧记录，模型仍读替换后的 surface。
 
 ---
 

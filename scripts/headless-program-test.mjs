@@ -14,7 +14,7 @@ const plugin = path.resolve(import.meta.dirname, "../lib/index.js");
 const verdict = "独立验证已核对交付物";
 
 // Messages SSE，继续工具返回后主会话用一条文本结束回合。
-function reply(res, model, id, name, input) {
+function reply(res, model, id, name, input, text = "已恢复") {
   res.writeHead(200, { "Content-Type": "text/event-stream" });
   const emit = (type, data) => res.write(`event: ${type}\ndata: ${JSON.stringify({ type, ...data })}\n\n`);
   emit("message_start", { message: {
@@ -26,7 +26,7 @@ function reply(res, model, id, name, input) {
     emit("content_block_delta", { index: 0, delta: { type: "input_json_delta", partial_json: JSON.stringify(input) } });
   } else {
     emit("content_block_start", { index: 0, content_block: { type: "text", text: "" } });
-    emit("content_block_delta", { index: 0, delta: { type: "text_delta", text: "已恢复" } });
+    emit("content_block_delta", { index: 0, delta: { type: "text_delta", text } });
   }
   emit("content_block_stop", { index: 0 });
   emit("message_delta", { delta: { stop_reason: name ? "tool_use" : "end_turn", stop_sequence: null }, usage: { output_tokens: 10 } });
@@ -65,15 +65,19 @@ async function run(t, command, checks, { previous, overlay = [] } = {}) {
     req.setEncoding("utf8");
     let body = "";
     for await (const chunk of req) body += chunk;
-    const { model, tools } = JSON.parse(body);
+    const { model, tools, messages } = JSON.parse(body);
     const names = (tools ?? []).map(tool => tool.name);
-    const verifier = names.includes("structured_output") && !names.includes("ralphflow_start");
+    const verifier = JSON.stringify(messages).includes("<promise-check>") && !names.includes("ralphflow_start");
     if (previous && !verifier && calls.length) {
       reply(res, model, "end");
       return;
     }
-    const [name, input] = verifier ? ["structured_output", { passed: true, reason: verdict }]
-      : previous ? ["ralphflow_continue", { instance: previous.terminal.instanceId }]
+    if (verifier && calls.length < 5) {
+      calls.push({ name: "verifier", checked: fs.existsSync(marker) });
+      reply(res, model, calls.length, undefined, undefined, `${verdict}\n<promise-check>true</promise-check>`);
+      return;
+    }
+    const [name, input] = previous ? ["ralphflow_continue", { instance: previous.terminal.instanceId }]
       : calls.length === 0 ? ["ralphflow_start", { workflow: "build", task: "测试交卷" }]
       : ["ralphflow_submit", { unfinished: [] }];
     if (!names.includes(name) || calls.length >= 5) {
@@ -117,7 +121,7 @@ const writeMarker = 'require("node:fs").writeFileSync("checked", "ran")';
 
 test("单次无头交卷：程序写入标记后发起独立验证，报告包含其判定", async t => {
   const { terminal, requests } = await run(t, [process.execPath, "-e", writeMarker], check);
-  assert.deepEqual(requests, [{ name: "structured_output", checked: true }], JSON.stringify(terminal));
+  assert.deepEqual(requests, [{ name: "verifier", checked: true }], JSON.stringify(terminal));
   assertCompleted(terminal);
 });
 
@@ -131,13 +135,13 @@ test("程序非零退出：达到一次失败上限即暂停，本轮不委派�
 
 test("仅配置 check：独立验证仍能在同一进程中完成", async t => {
   const { terminal, requests } = await run(t, undefined, check);
-  assert.deepEqual(requests, [{ name: "structured_output", checked: false }]);
+  assert.deepEqual(requests, [{ name: "verifier", checked: false }]);
   assertCompleted(terminal);
 });
 
 test("程序通过后交给两位独立验证者投票", async t => {
   const { terminal, requests } = await run(t, [process.execPath, "-e", writeMarker], voting);
-  assert.deepEqual(requests, Array(2).fill({ name: "structured_output", checked: true }));
+  assert.deepEqual(requests, Array(2).fill({ name: "verifier", checked: true }));
   assertCompleted(terminal);
 });
 
@@ -146,7 +150,7 @@ test("程序失败后返工重交，仅为通过的第二轮发起独立验证",
   const { terminal, requests } = await run(t, [process.execPath, "-e", once], { ...check, max_fail_count: 2 });
   assert.deepEqual(requests, [
     { name: "ralphflow_submit", checked: true },
-    { name: "structured_output", checked: true },
+    { name: "verifier", checked: true },
   ]);
   assertCompleted(terminal);
 });
@@ -156,7 +160,7 @@ test("暂停后在新进程继续：等重跑的程序交接后再结束主回�
   assert.equal(paused.terminal.pauseReason, "max_failures");
   const retry = [process.execPath, "-e", `setTimeout(() => { ${writeMarker} }, 250)`];
   const { terminal, requests } = await run(t, retry, check, { previous: paused });
-  assert.deepEqual(requests, [{ name: "structured_output", checked: true }], JSON.stringify(terminal));
+  assert.deepEqual(requests, [{ name: "verifier", checked: true }], JSON.stringify(terminal));
   assert.equal(terminal.instanceId, paused.terminal.instanceId);
   assertCompleted(terminal);
 });
@@ -165,7 +169,7 @@ for (const command of [undefined, [process.execPath, "-e", writeMarker]]) {
   test(`子会话限额为 1 时，两张票都能完成（${command ? "带程序验证" : "仅投票"}）`, async t => {
     const overlay = [{ id: "subagent", config: { maxActiveSubagents: 1 } }];
     const { terminal, requests } = await run(t, command, voting, { overlay });
-    assert.deepEqual(requests, Array(2).fill({ name: "structured_output", checked: !!command }), JSON.stringify(terminal));
+    assert.deepEqual(requests, Array(2).fill({ name: "verifier", checked: !!command }), JSON.stringify(terminal));
     assertCompleted(terminal);
   });
 }

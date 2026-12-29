@@ -17,6 +17,7 @@
  *   5. 返工投递也走同一条接线（reset 再次生效）；
  *   6. 零新增状态字段。
  */
+import { verifierResult } from "./helpers/verifier-result.mjs";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -289,7 +290,7 @@ function setup(workflows, wfName) {
   ctx.provide("commands", { register: (d) => { registered.commands.push(d); return () => {}; } });
   ctx.provide("skills", { register: (d) => { registered.skills.push(d); return () => {}; } });
   ctx.provide("subagents", {
-    getProvider: () => ({ capabilities: { outputSchema: true, agentPreset: true }, inheritsParentContext: false }),
+    getProvider: () => ({ capabilities: { agentPreset: true }, inheritsParentContext: false }),
     startActivation: async () => {
       const d = Promise.withResolvers();
       verifierDeferred = d;
@@ -386,7 +387,7 @@ ctx.provide("agents", { get: (id) => agents.get(id) });
   };
   const releaseVerifier = (passed = true, reason = "取证通过") => {
     if (!verifierDeferred) throw new Error("验证者还没被委派");
-    verifierDeferred.resolve({ structured: { passed, reason }, output: [], stopReason: "completed" });
+    verifierDeferred.resolve(verifierResult(passed, reason));
     verifierDeferred = null;
   };
   /** 宿主的 turn-stopping 边界：本步结束且收件箱没有下一步工作时 serial 派发 */

@@ -70,7 +70,7 @@ CHECK 不是同一个会话再问一遍"你做完了吗"。它是一个**全新�
 
 | 类别 | 能力 |
 |------|------|
-| 独立验证 | 全新会话的子代理按检查依据取证判定；只读工具白名单；结构化判定 + 文本兜底，**解析失败一律 fail-closed** |
+| 独立验证 | 全新会话的子代理按检查依据取证判定；只读工具白名单；从正常结束的最终回复读取判定，**判定缺失或歧义时暂停** |
 | 多验证者投票 | `check_voting`：1–5 个验证者**并行**独立检查（各自检查依据 / 模型），全过才放行；失败聚合多角度反馈，infra 自动重试一次并只重跑故障票 |
 | 程序验证 | `check_command: ["npm", "test"]` 在正式交卷后自动执行，继承宿主环境。请先检查资产与仓库脚本的可信性 |
 | 自动返工 | 判定失败带着**具体理由**回到 `on_fail`——不是盲目重来 |
@@ -89,7 +89,9 @@ CHECK 不是同一个会话再问一遍"你做完了吗"。它是一个**全新�
 
 ### 安装
 
-前置：**dsh >= 0.3.0-rc.1**、Node.js `^24.22.3 || >=26.13.1` 与 **pnpm**（`dsh plugin` 是 pnpm 的转发器）。包清单的 `engines.dsh: ^0.3.0-rc.1` 是硬门禁：`0.2.x` 会在安装/启用阶段被宿主兼容性门禁明确拒绝，而不是装上后运行期出隐蔽故障。本包只跟最新 dsh 线，不保留旧版分支或降级入口。宿主包由 dsh 提供，插件不会通过 peer 自动安装另一套宿主。
+RalphFlow 5 支持 **dsh `^0.4.0-rc.1`**。安装前请准备 Node.js `^24.22.3 || >=26.13.1` 和 **pnpm**。dsh 在启用插件时检查 `engines.dsh`，并提供运行所需的宿主包。
+
+仍在使用 dsh 0.3 的用户请固定 `ralphflow-dsh@4.1.2`。升级到 dsh 0.4 后，已有工作流 YAML 可以继续使用。
 
 ```bash
 dsh plugin --profile web add ralphflow-dsh
@@ -118,7 +120,7 @@ dsh plugin --profile web add ralphflow-dsh
 
 **项目根**与 dsh 原生 Skill 同一条规则：从会话的当前目录（`/cd` 之后按新目录）向上最近的含 `.git` 的祖先目录；没有 `.git` 就用该目录本身。同一仓库的任意子目录会话共享同一套资产、实例、报告与产出。用户级资产在 `$DSH_HOME/ralph-flow/`（`DSH_HOME` 支持 `~`，空值视为未设置，缺省 `~/.dsh`）。
 
-> **跑之前确认宿主有委派后端**：验证者需要一个**全新上下文**的子代理后端。dsh 0.3 验证者的身份与只读工具面经 `ralphflow-verifier` Agent Preset 提供，因此宿主还需装配 `agentPresets` 服务（标准 **web** 组合已带；headless 或自定义组合需要在 profile 里加 `@deepseek-ai/dsh-agent-preset-registry` 行）。缺少这些能力时，验证会以**基础设施故障**暂停（`check_infra`），`/ralphflow-continue` 只会重派、无法让它通过——这时需要先在 dsh 里启用支持该能力的后端。
+> **自定义 profile** 需要启用全新上下文的委派后端（默认 `spawn`）和 `@deepseek-ai/dsh-agent-preset-registry`。dsh 0.4 的标准 **web** 与 **headless** 已启用这两项。缺少任一能力时，独立验证会以 `check_infra` 暂停。启用后用 `/ralphflow-continue` 恢复。
 
 ### 无头运行（嵌入自治工厂）
 

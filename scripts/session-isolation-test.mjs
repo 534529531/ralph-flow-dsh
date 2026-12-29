@@ -26,6 +26,7 @@
  *
  * 纪律（任务书 §4）：一切临时资产走 mkdtemp + 隔离 HOME，绝不碰真实工作区/`~/.dsh`。
  */
+import { verifierResult } from "./helpers/verifier-result.mjs";
 import fs from "node:fs";
 import path from "node:path";
 import { spawnSync } from "node:child_process";
@@ -134,7 +135,7 @@ async function runIsolationCase(entryUrl, via) {
     ws,
   };
 
-  for (const r of resolveAll) r({ structured: { passed: true, reason: "ok" }, output: [], stopReason: "completed" });
+  for (const r of resolveAll) r(verifierResult(true, "ok"));
   await sleep(250);
   obs.verifyLanded = !fs.existsSync(instanceDirOf(ws, instId)) && fs.existsSync(reportPathOf(ws, instId));
   return obs;

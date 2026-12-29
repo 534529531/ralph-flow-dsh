@@ -20,6 +20,7 @@
  *
  * 纪律：一切临时资产走 mkdtemp + 隔离 HOME（真实 `~/.dsh` 绝不读写）。
  */
+import { verifierResult } from "./helpers/verifier-result.mjs";
 import fs from "node:fs";
 import path from "node:path";
 import yaml from "js-yaml";
@@ -95,8 +96,8 @@ async function mkSurfaceEnv(entryUrl, label) {
   const registered = { tools: [], skills: [] };
   ctx.provide("tools", { register: (d) => registered.tools.push(d), schemas: () => [] });
   ctx.provide("subagents", {
-    getProvider: () => ({ capabilities: { outputSchema: true, agentPreset: true }, inheritsParentContext: false }),
-    startActivation: async () => ({ childId: "child", result: Promise.resolve({ structured: { passed: true, reason: "ok" }, output: [], stopReason: "completed" }) }),
+    getProvider: () => ({ capabilities: { agentPreset: true }, inheritsParentContext: false }),
+    startActivation: async () => ({ childId: "child", result: Promise.resolve(verifierResult(true, "ok")) }),
   });
   ctx.provide("sessions", { list: () => [...sessions.values()], get: (id) => sessions.get(id) });
     ctx.provide("agentPresets", { register: async () => async () => {} });

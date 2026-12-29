@@ -18,6 +18,7 @@
  *   P8 引擎链路下执行日志不可写：只经既有 `execution_log_write_failed` 告警，
  *      验证仍返回正确判定并正常推进完成。
  */
+import { verifierResult } from "./helpers/verifier-result.mjs";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -100,7 +101,7 @@ function start(engine, sid) {
   engine.start("progress-probe", `验证进展验收 ${RUN}`, sid);
   return engine.listInstances().at(-1)?.id;
 }
-const caps = { outputSchema: true, agentPreset: true };
+const caps = { agentPreset: true };
 
 /**
  * 把验证委派停在「已拿到子会话标识、等待判定」的窗口里，便于在**验证进行中**派发真实事件。
@@ -223,7 +224,7 @@ console.log("P1–P5 单 check Flow：真实事件总线 → 执行日志 → �
     !progressText.includes(OUTPUT_PAYLOAD_SENTINEL) && !progressText.includes(THINKING_PAYLOAD_SENTINEL) &&
     ps.every((line) => !("arguments" in line) && !("output" in line) && !("prompt" in line) && !("content" in line)));
 
-  stub.release({ structured: { passed: true, reason: "progress-ok" }, output: [], stopReason: "completed" });
+  stub.release(verifierResult(true, "progress-ok"));
   await waitFor(() => engine.readState(id) === null, 3000);
   const arch = parseJsonl(archivedLogOf(ws, id));
   const archPs = progressOf(arch);
@@ -269,7 +270,7 @@ console.log("P6 正常完成 / 委派抛错 / AbortSignal 中止后监听注销"
   }
 
   const normal = await lifecycle("normal", async ({ release, running }) => {
-    release.resolve({ structured: { passed: true, reason: "ok" }, output: [], stopReason: "completed" });
+    release.resolve(verifierResult(true, "ok"));
     const verdict = await running;
     return verdict;
   });
@@ -317,7 +318,7 @@ console.log("P7 缺 childId / 缺事件订阅能力 / 日志抛错时静默降�
     emitAll(handle.ctx, "child-1");
     check("stub provider 不返回子会话标识：进行中派发四类白名单事件也不新增 verifier_progress",
       progressOf(parseJsonl(file)).length === 0, JSON.stringify(progressOf(parseJsonl(file))));
-    handle.release({ structured: { passed: true, reason: "progress-ok" }, output: [], stopReason: "completed" });
+    handle.release(verifierResult(true, "progress-ok"));
     const v1 = await running;
     check("stub provider 不返回子会话标识：验证仍返回正确判定", v1.status === "passed" && v1.reason === "progress-ok", JSON.stringify(v1));
     check("stub provider 不返回子会话标识：结束后仍无 verifier_progress", progressOf(parseJsonl(file)).length === 0);
@@ -333,7 +334,7 @@ console.log("P7 缺 childId / 缺事件订阅能力 / 日志抛错时静默降�
     emitAll(handle.ctx, "child-live");
     check("上下文没有事件订阅能力：进行中派发四类白名单事件也不新增 verifier_progress",
       progressOf(parseJsonl(file)).length === 0, JSON.stringify(progressOf(parseJsonl(file))));
-    handle.release({ structured: { passed: true, reason: "progress-ok" }, output: [], stopReason: "completed" });
+    handle.release(verifierResult(true, "progress-ok"));
     const v2 = await running;
     check("上下文没有事件订阅能力：验证仍返回正确判定", v2.status === "passed" && v2.reason === "progress-ok", JSON.stringify(v2));
     check("上下文没有事件订阅能力：结束后仍无 verifier_progress", progressOf(parseJsonl(file)).length === 0);
@@ -364,7 +365,7 @@ console.log("P7 缺 childId / 缺事件订阅能力 / 日志抛错时静默降�
         const extra = a.extra ?? {};
         return !("arguments" in extra) && !("output" in extra) && !("prompt" in extra) && !("content" in extra);
       }), JSON.stringify(progressAttempts.map((a) => a.extra)));
-    handle.release({ structured: { passed: true, reason: "progress-ok" }, output: [], stopReason: "completed" });
+    handle.release(verifierResult(true, "progress-ok"));
     const v3 = await running;
     check("单条日志写入抛错被吞掉：验证仍返回正确判定", v3.status === "passed" && v3.reason === "progress-ok", JSON.stringify(v3));
     check("日志抛错没有额外失败路径（验证返回 passed，没有转 infra）", v3.status === "passed", JSON.stringify(v3));
@@ -377,7 +378,7 @@ console.log("P7 缺 childId / 缺事件订阅能力 / 日志抛错时静默降�
     check("无 logEvent 端口用例：验证确已启动并停在等待判定窗口", await waitFor(() => !!handle.release, 1000), "委派未发生");
     await sleep(30);
     emitAll(handle.ctx, "child-1");
-    handle.release({ structured: { passed: true, reason: "progress-ok" }, output: [], stopReason: "completed" });
+    handle.release(verifierResult(true, "progress-ok"));
     const v4 = await running;
     check("没有 logEvent 端口：验证仍返回正确判定", v4.status === "passed" && v4.reason === "progress-ok", JSON.stringify(v4));
   }
@@ -412,7 +413,7 @@ console.log("P8 引擎链路下执行日志不可写：只经既有 execution_lo
     JSON.stringify(warns));
   check("执行日志不可写：verifier_progress 的失败告警只带实例与事件名，不改变判定",
     warns.filter((w) => w.data?.event === "verifier_progress").length === 1, JSON.stringify(warns));
-  stub.release({ structured: { passed: true, reason: "progress-ok" }, output: [], stopReason: "completed" });
+  stub.release(verifierResult(true, "progress-ok"));
   check("执行日志不可写：验证仍返回正确判定并正常推进到完成",
     await waitFor(() => engine.readState(id) === null, 3000), "实例未完成");
   const report = fs.existsSync(reportOf(ws, id)) ? fs.readFileSync(reportOf(ws, id), "utf-8") : "";

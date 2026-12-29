@@ -12,6 +12,7 @@
  *
  * HOME 隔离（工作协议）：测试绝不读写真实 ~/.dsh。
  */
+import { verifierResult } from "./helpers/verifier-result.mjs";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -685,8 +686,8 @@ function mkRealEnv(workflows, wfName) {
   ctx.provide("commands", { register: (d) => { registered.commands.push(d); return () => {}; } });
   ctx.provide("skills", { register: (d) => { registered.skills.push(d); return () => {}; } });
   ctx.provide("subagents", {
-    getProvider: () => ({ capabilities: { outputSchema: true, agentPreset: true }, inheritsParentContext: false }),
-    startActivation: async () => ({ childId: "child", result: Promise.resolve({ structured: { passed: true, reason: "取证通过" }, output: [], stopReason: "completed" }) }),
+    getProvider: () => ({ capabilities: { agentPreset: true }, inheritsParentContext: false }),
+    startActivation: async () => ({ childId: "child", result: Promise.resolve(verifierResult(true, "取证通过")) }),
   });
     ctx.provide("agentPresets", { register: async () => async () => {} });
 ctx.provide("agents", { get: (id) => agents.get(id) });

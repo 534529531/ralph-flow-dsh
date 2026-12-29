@@ -548,8 +548,7 @@ steps:
 | 阶段 | 标记 | 含义 |
 |------|------|------|
 | DO | **调用 `ralphflow_submit` 工具** | 任务完成（dsh 原生：工具调用即事实，工具结果结束回合） |
-| CHECK | `structured_output` 工具（provider 支持时） | 结构化判定 `{passed, reason}` |
-| CHECK | `<promise-check>true</promise-check>` / `false` | provider 不支持结构化输出时的文本兜底 |
+| CHECK | 最终回复末行单独写 `<promise-check>true</promise-check>` 或 `<promise-check>false</promise-check>` | 子代理正常结束后，引擎读取唯一的标记，分别表示通过或不通过 |
 
 DO 阶段**不对模型自由文本做正则匹配**——交卷是工具调用。回合即将结束时本步还没交卷，引擎会问一句「做完了吗」：做完了就交卷，没做完就接着做；需要用户决定就调用 `ask_user_question`。**有工具调用的提醒不累计空回合**；连续 2 次空回合到第 3 次才暂停（`no_submit`）等你。**只按连续空回合暂停，没有累计总预算**：一直在动工具的循环不设天花板，单次停顿也不会因为“历史提醒多”被立刻暂停（计数按“本次进入该步”起算）。
 

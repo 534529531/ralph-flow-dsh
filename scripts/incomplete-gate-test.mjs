@@ -12,6 +12,7 @@
  *  3. `unfinished` 留空 → 照常进入独立验证；
  *  4. 交卷本身不算「在干活」：只交卷不干活的回合按空回合计（催促机制不被绕过）。
  */
+import { verifierResult } from "./helpers/verifier-result.mjs";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -47,11 +48,11 @@ function mkEnv(ws) {
   ctx.provide("commands", { register: (d) => { registered.commands.push(d); return () => {}; } });
   ctx.provide("skills", { register: (d) => { registered.skills.push(d); return () => {}; } });
   ctx.provide("subagents", {
-    getProvider: () => ({ capabilities: { outputSchema: true, agentPreset: true }, inheritsParentContext: false }),
+    getProvider: () => ({ capabilities: { agentPreset: true }, inheritsParentContext: false }),
     startActivation: async (spec) => {
       activations.push(spec);
       // 判定延后一点：实例在「验证中」停留得够久，测试才读得到那一刻的 state.json。
-      const result = new Promise((resolve) => setTimeout(() => resolve({ structured: { passed: true, reason: "ok" }, output: [], stopReason: "completed" }), 250));
+      const result = new Promise((resolve) => setTimeout(() => resolve(verifierResult(true, "ok")), 250));
       return { childId: "c", result };
     },
   });

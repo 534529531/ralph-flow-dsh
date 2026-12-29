@@ -19,6 +19,7 @@
  *   R3【负对照】把「播报走 append」还原成修复前的「播报走 steer」→ **同一条判据必然失败**
  *      （窗口里凭空多出回合）。用仓库自己的 tsc 编一份还原构建，跑同一段用例。
  */
+import { verifierResult } from "./helpers/verifier-result.mjs";
 import { loadNoticeClient } from "./helpers/notice-client.mjs";
 import fs from "node:fs";
 import yaml from "js-yaml";
@@ -137,7 +138,7 @@ async function runScenario(entryUrl, label) {
   /** 全部票的悬挂 resolver（判据要的是「全部票都在飞」的那段窗口） */
   const votes = [];
   ctx.provide("subagents", {
-    getProvider: () => ({ capabilities: { outputSchema: true, agentPreset: true }, inheritsParentContext: false }),
+    getProvider: () => ({ capabilities: { agentPreset: true }, inheritsParentContext: false }),
     startActivation: async () => {
       const d = Promise.withResolvers();
       votes.push(d);
@@ -183,7 +184,7 @@ async function runScenario(entryUrl, label) {
 
   // ② 全部票齐 → 全判失败 → 返工（replace + 带理由的 DO）
   for (const d of votes.splice(0)) {
-    d.resolve({ structured: { passed: false, reason: "第一轮没做到位" }, output: [], stopReason: "completed" });
+    d.resolve(verifierResult(false, "第一轮没做到位"));
     await sleep(30);
   }
   const replaced = await waitFor(() => replaces().length >= 1, 8000);

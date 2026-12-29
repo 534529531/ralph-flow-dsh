@@ -106,7 +106,7 @@ console.log("W1 白名单按平台与附件能力动态生成");
   check("已挂载附件服务 → 含读图工具", has(withImages, VERIFIER_IMAGE_TOOL), JSON.stringify(withImages));
 }
 
-console.log("\nW2 无头运行：全局写/委派/工作流工具被拦截，只读工具与 structured_output 保留");
+console.log("\nW2 无头运行：全局写/委派/工作流工具被拦截，只读工具与 local_probe 保留");
 {
   const host = mkHost({
     globalTools: [
@@ -116,16 +116,16 @@ console.log("\nW2 无头运行：全局写/委派/工作流工具被拦截，只
     ],
     // preset 的只读工具面：Linux 上只挂 bash（tool-pwsh 行 disabled）。
     presetTools: ["read", "grep", "glob", "bash"],
-    ownTools: ["structured_output"],
+    ownTools: ["local_probe"],
   });
-  const agent = host.mkAgent("verifier-headless", VERIFIER_PRESET_ID, ["structured_output"]);
+  const agent = host.mkAgent("verifier-headless", VERIFIER_PRESET_ID, ["local_probe"]);
   const applied = restrictVerifierAgent(agent);
   check("对验证子代理实际施加限制", applied === true);
 
   const visible = verifierVisible(host, agent);
   check("可见文件读取与搜索", ["read", "grep", "glob"].every((name) => has(visible, name)), JSON.stringify(visible));
   check("可见取证 shell（bash）", has(visible, "bash"), JSON.stringify(visible));
-  check("保留自身作用域注册的 structured_output", has(visible, "structured_output"), JSON.stringify(visible));
+  check("保留自身作用域注册的 local_probe", has(visible, "local_probe"), JSON.stringify(visible));
   check("看不到写文件工具", !has(visible, "write"), JSON.stringify(visible));
   check("看不到编辑工具", !has(visible, "edit"), JSON.stringify(visible));
   check("看不到补丁工具", !has(visible, "apply_patch"), JSON.stringify(visible));
@@ -147,9 +147,9 @@ console.log("\nW3 Web 模式：全局基础工具受限时仍能收口且不抛�
     // Web 全局层禁用基础工具：全局没有 read/grep/glob/bash，只留必须拦截的控制面。
     globalTools: ["write", "ralphflow_list", "team_send", "mcp__vendor__danger"],
     presetTools: ["read", "grep", "glob", "bash"],
-    ownTools: ["structured_output"],
+    ownTools: ["local_probe"],
   });
-  const agent = host.mkAgent("verifier-web", VERIFIER_PRESET_ID, ["structured_output"]);
+  const agent = host.mkAgent("verifier-web", VERIFIER_PRESET_ID, ["local_probe"]);
   let threw = null;
   try {
     check("Web 下施加限制不抛错（预置注册可被白名单保留）", restrictVerifierAgent(agent) === true);
@@ -158,8 +158,8 @@ console.log("\nW3 Web 模式：全局基础工具受限时仍能收口且不抛�
   }
   check("restrict 未向调用方抛错", threw === null, String(threw));
   const visible = verifierVisible(host, agent);
-  check("仍可使用只读文件、搜索、取证 shell 与结构化判定",
-    ["read", "grep", "glob", "bash", "structured_output"].every((name) => has(visible, name)), JSON.stringify(visible));
+  check("仍可使用只读文件、搜索、取证 shell 与自身注册的探针工具",
+    ["read", "grep", "glob", "bash", "local_probe"].every((name) => has(visible, name)), JSON.stringify(visible));
   check("看不到全局 ralphflow_* / 团队 / MCP / 写工具",
     !["ralphflow_list", "team_send", "mcp__vendor__danger", "write"].some((name) => has(visible, name)), JSON.stringify(visible));
 }
@@ -169,9 +169,9 @@ console.log("\nW4 附件能力缺失或工具缺失时验证子代理照常启�
   const noAttachments = mkHost({
     globalTools: ["write", "read_image"],
     presetTools: ["read", "grep", "glob", "bash"],
-    ownTools: ["structured_output"],
+    ownTools: ["local_probe"],
   });
-  const a1 = noAttachments.mkAgent("verifier-no-attachments", VERIFIER_PRESET_ID, ["structured_output"]);
+  const a1 = noAttachments.mkAgent("verifier-no-attachments", VERIFIER_PRESET_ID, ["local_probe"]);
   check("未挂载附件服务：施加限制成功", restrictVerifierAgent(a1) === true);
   check("未挂载附件服务：看不到读图工具",
     !has(verifierVisible(noAttachments, a1), VERIFIER_IMAGE_TOOL), JSON.stringify(verifierVisible(noAttachments, a1)));
@@ -179,10 +179,10 @@ console.log("\nW4 附件能力缺失或工具缺失时验证子代理照常启�
   const attachmentsWithoutTool = mkHost({
     globalTools: ["write"],
     presetTools: ["read", "grep", "glob", "bash"],
-    ownTools: ["structured_output"],
+    ownTools: ["local_probe"],
     attachments: true,
   });
-  const a2 = attachmentsWithoutTool.mkAgent("verifier-missing-image", VERIFIER_PRESET_ID, ["structured_output"]);
+  const a2 = attachmentsWithoutTool.mkAgent("verifier-missing-image", VERIFIER_PRESET_ID, ["local_probe"]);
   let threw = null;
   try {
     check("附件服务存在但读图工具缺失：施加限制成功", restrictVerifierAgent(a2) === true, "restrict did not apply");
@@ -199,7 +199,7 @@ console.log("\nW5 只作用于验证者预置的子代理");
   const host = mkHost({
     globalTools: ["read", "grep", "glob", "bash", "write", "edit", "subagent_task"],
     presetTools: ["read", "grep", "glob", "bash"],
-    ownTools: ["structured_output"],
+    ownTools: ["local_probe"],
   });
   const plainAgent = host.mkAgent("ordinary-subagent", undefined);
   check("非验证者子代理不施加限制", restrictVerifierAgent(plainAgent) === false);
@@ -218,7 +218,7 @@ console.log("\nW6 生命周期接线：agent/created 识别预置并只施加一
   const host = mkHost({
     globalTools: ["read", "grep", "glob", "bash", "write", "ralphflow_start"],
     presetTools: ["read", "grep", "glob", "bash"],
-    ownTools: ["structured_output"],
+    ownTools: ["local_probe"],
   });
   const calls = [];
   const listenerHost = {
@@ -232,12 +232,12 @@ console.log("\nW6 生命周期接线：agent/created 识别预置并只施加一
   check("监听宿主 agent/created 生命周期事件", calls.length === 1 && calls[0].name === "agent/created", JSON.stringify(calls.map((c) => c.name)));
   check("以 global 方式接收所有子代理创建", calls[0]?.options?.global === true, JSON.stringify(calls[0]?.options));
 
-  const verifier = host.mkAgent("verifier-event", VERIFIER_PRESET_ID, ["structured_output"]);
+  const verifier = host.mkAgent("verifier-event", VERIFIER_PRESET_ID, ["local_probe"]);
   const plain = host.mkAgent("plain-event", undefined);
   calls[0].listener({ agent: verifier });
   calls[0].listener({ agent: plain });
   check("事件到达后验证者工具面被收口",
-    !has(verifierVisible(host, verifier), "write") && has(verifierVisible(host, verifier), "structured_output"),
+    !has(verifierVisible(host, verifier), "write") && has(verifierVisible(host, verifier), "local_probe"),
     JSON.stringify(verifierVisible(host, verifier)));
   check("事件不影响普通子代理", has(verifierVisible(host, plain), "write"), JSON.stringify(verifierVisible(host, plain)));
   calls[0].listener({ agent: verifier });

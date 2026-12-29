@@ -10,9 +10,10 @@
  * 本文件断言「我们与原生契约一致」的四件事：
  *   1. 委派只传 dsh 要求的取消句柄（signal），不注入自造超时；
  *   2. 取消（cancel/实例结束）能真正中止在飞验证者：发布后经 `dispose()`，启动窗口期在句柄返回时立即销毁；
- *   3. 验证者结果原样交给判定解析（structured 优先，文本兜底，fail-closed）；
+ *   3. 验证者结果原样交给判定解析（正常结束且末行有明确判定）；
  *   4. 后端按配置名解析、按能力校验（全新上下文 + Agent Preset），绝不落到 `fork` 或旧版身份通道。
  */
+import { verifierResult } from "./helpers/verifier-result.mjs";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -37,10 +38,10 @@ console.log("D1 委派请求只带 dsh 契约字段，不注入自造超时");
   let captured = null;
   const ctx = {
     subagents: {
-      getProvider: () => ({ capabilities: { outputSchema: true, agentPreset: true }, inheritsParentContext: false }),
+      getProvider: () => ({ capabilities: { agentPreset: true }, inheritsParentContext: false }),
       startActivation: async (spec) => {
         captured = spec;
-        return { childId: "child", result: Promise.resolve({ output: [], structured: { passed: true, reason: "ok" }, stopReason: "completed" }) };
+        return { childId: "child", result: Promise.resolve(verifierResult(true, "ok")) };
       },
     },
     tools: { schemas: () => [{ name: "read" }] },
@@ -67,13 +68,7 @@ console.log("D1 委派请求只带 dsh 契约字段，不注入自造超时");
     !("timeoutMs" in (captured ?? {})) && !("deadline" in (captured ?? {})) && !("timeout" in (captured ?? {})) && !("controller" in (captured ?? {})),
     JSON.stringify(Object.keys(captured ?? {})));
 
-  // 验证契约只有工作流步骤一种：结构化判定字段只有 passed / reason，逐条证据与节点/尝试标识已删除。
-  const schema = captured?.outputSchema;
-  check("结构化判定 schema 只要求 passed / reason",
-    schema?.type === "object" && JSON.stringify(schema.required) === JSON.stringify(["passed", "reason"]) &&
-      Object.keys(schema.properties ?? {}).sort().join(",") === "passed,reason" &&
-      !("evidence" in (schema?.properties ?? {})) && !("nodeId" in (schema?.properties ?? {})) && !("attemptId" in (schema?.properties ?? {})),
-    JSON.stringify(schema));
+  check("请求只使用 dsh 0.4 支持的判定通道", !("outputSchema" in captured));
 
   const prompt = captured?.prompt?.[0]?.text ?? "";
   check("CHECK 提示词含本步上下文与落点行", prompt.includes("## 本步上下文") && prompt.includes("## 落点"));
@@ -132,32 +127,33 @@ console.log("\nD2 取消能真正中止在飞验证者（原生取消语义）")
   fs.rmSync(ws, { recursive: true, force: true });
 }
 
-console.log("\nD3 判定解析：structured 优先，文本兜底，解析不出 → infra（fail-closed）");
+console.log("\nD3 判定解析：只接受正常结束的最终判定");
 {
-  const sid = "loop";
-  const v1 = parseVerdict({ structured: { passed: false, reason: "证据不足" } }, sid, 0);
-  check("structured 优先且尊重 passed=false", v1.status === "failed" && v1.reason === "证据不足");
-
-  const v2 = parseVerdict({ output: [{ type: "text", text: "取证过程…\n<promise-check>true</promise-check>" }] }, sid, 0);
-  check("文本标签兜底（原生 structured 不可用时）", v2.status === "passed", v2.status);
-
-  const v3 = parseVerdict({ output: [{ type: "text", text: "我觉得还行吧" }] }, sid, 0);
-  check("解析不出判定 → infra（绝不默认通过）", v3.status === "infra", v3.status);
-
-  const v4 = parseVerdict({ output: [], stopReason: "aborted" }, sid, 0);
-  check("中止/无输出 → infra", v4.status === "infra", v4.status);
+  const parse = result => parseVerdict(result, "loop", 0);
+  const failed = parse(verifierResult(false, "证据不足"));
+  check("保留不通过的理由", failed.status === "failed" && failed.reason === "证据不足");
+  const valid = verifierResult(true, "取证过程");
+  check("正常结束的通过判定", parse(valid).status === "passed");
+  for (const stopReason of ["aborted", "error", "max-tokens", "refusal", undefined]) {
+    check(`部分输出即使有通过标记也归为 infra (${stopReason})`, parse({ ...valid, stopReason }).status === "infra");
+  }
+  for (const text of ["", "我觉得还行吧", '{"passed":true}', "示例 <promise-check>true</promise-check>",
+    "<promise-check>true</promise-check>\n仍待验证",
+    "<promise-check>true</promise-check>\n<promise-check>false</promise-check>"]) {
+    check(`缺失或歧义判定归为 infra：${text}`, parse({ stopReason: "completed", output: [{ type: "text", text }] }).status === "infra");
+  }
 }
 
-console.log("\nD4 验证者判定通道：原生 structured 优先，文本标记仅在降级时要求；角色说明经 Agent Preset 的 persona 行传入");
+console.log("\nD4 验证者通过末行标记提交判定，角色说明经 Agent Preset 的 persona 行传入");
 {
   let captured = null;
-  const ALL = { outputSchema: true, agentPreset: true };
+  const ALL = { agentPreset: true };
   const mk = (caps = ALL) => ({
     subagents: {
       getProvider: () => ({ capabilities: caps, inheritsParentContext: false }),
       startActivation: async (spec) => {
         captured = spec;
-        return { childId: "c", result: Promise.resolve({ structured: { passed: true, reason: "ok" }, output: [], stopReason: "completed" }) };
+        return { childId: "c", result: Promise.resolve(verifierResult(true, "ok")) };
       },
     },
     tools: { schemas: () => [{ name: "read" }] },
@@ -166,20 +162,10 @@ console.log("\nD4 验证者判定通道：原生 structured 优先，文本标�
   const wf = { name: "loop", steps: [{ id: "s", check: "核对 X" }], manual_step: [], warnings: [] };
   const req = () => ({ instId: "t", step: wf.steps[0], workflow: wf, userTask: "u", checkIndex: 0, artifactsRelDir: ".dsh/ralph-flow/artifacts/t", signal: new AbortController().signal });
 
-  await runVerifier({ ctx: mk({ outputSchema: true, agentPreset: true }) }, req());
-  const p1 = captured.prompt[0].text;
-  check("structured 可用 → 传 outputSchema", !!captured.outputSchema);
-  check("structured 可用 → 要求 structured_output 工具", /structured_output/.test(p1));
-  check("structured 可用 → **不再**要求 <promise-check> 文本标记", !/promise-check/.test(p1));
-
-  await runVerifier({ ctx: mk({ outputSchema: false, agentPreset: true, agentOptions: true, depthLimit: true }) }, req());
-  const p2 = captured.prompt[0].text;
-  check("structured 不可用 → 不传 outputSchema", !captured.outputSchema);
-  check("structured 不可用 → 降级要求文本标记", /promise-check/.test(p2));
-
   // 角色说明只有一份、且经 Agent Preset 的 persona 行传入；任务消息正文只留事实
   await runVerifier({ ctx: mk() }, req());
   const p3 = captured.prompt[0].text;
+  check("要求末行判定标记，提示词中没有已移除的工具", p3.includes("<promise-check>") && !p3.includes("structured_output"));
   check("委派选择 ralphflow-verifier preset（0.2.1-rc.2+ 的 persona/工具面通道）", captured.agentPreset === VERIFIER_PRESET_ID, String(captured.agentPreset));
   check("不再逐请求传 persona/toolFilter（宿主已删除这两个入口）", !("persona" in captured) && !("toolFilter" in captured), JSON.stringify(Object.keys(captured)));
   const preset = verifierPresetDefinition();
@@ -200,11 +186,11 @@ console.log("\nD4 验证者判定通道：原生 structured 优先，文本标�
   // 旧版 persona/toolFilter 通道已随宿主移除：只声明旧能力 → fail-closed，绝不回退。
   {
     let legacyStarts = 0;
-    const legacyCtx = mk({ outputSchema: true, persona: true, toolFilter: true });
+    const legacyCtx = mk({ persona: true, toolFilter: true });
     legacyCtx.subagents.startActivation = undefined;
     legacyCtx.subagents.start = async () => {
       legacyStarts += 1;
-      return { id: "legacy", result: Promise.resolve({ structured: { passed: true, reason: "ok" }, output: [], stopReason: "completed" }) };
+      return { id: "legacy", result: Promise.resolve(verifierResult(true, "ok")) };
     };
     const v = await runVerifier({ ctx: legacyCtx }, req());
     check("旧版 persona/toolFilter 后端（无 agentPreset）→ infra，不产生通过判定", v.status === "infra", JSON.stringify(v));
@@ -222,7 +208,7 @@ console.log("\nD4 验证者判定通道：原生 structured 优先，文本标�
   }
 }
 
-console.log("\nD4B 拍平载荷：dsh 0.3 宿主只读 spec 顶层，且不再携带 0.2.x 的 request 镜像");
+console.log("\nD4B 拍平载荷：dsh 0.4 宿主只读 spec 顶层，且不再携带 0.2.x 的 request 镜像");
 {
   const wf = { name: "loop", steps: [{ id: "s", check: "核对 X" }], manual_step: [], warnings: [] };
   const parentAgent = { id: "session-owner" };
@@ -232,9 +218,9 @@ console.log("\nD4B 拍平载荷：dsh 0.3 宿主只读 spec 顶层，且不再�
     ownerSession: parentAgent.id,
     model: { providerID: "openai", modelID: "gpt-5" },
   });
-  const CAPS = { outputSchema: true, agentPreset: true, agentOptions: true };
+  const CAPS = { agentPreset: true, agentOptions: true };
   /**
-   * 假宿主：`read(spec)` 模拟 dsh 0.3 的 startActivation —— 只读 spec 顶层。
+   * 假宿主：`read(spec)` 模拟 dsh 0.4 的 startActivation —— 只读 spec 顶层。
    * 它**不**把 request 当回退，这样测试能证明拍平形状自足。
    */
   const host = (read) => {
@@ -246,7 +232,7 @@ console.log("\nD4B 拍平载荷：dsh 0.3 宿主只读 spec 顶层，且不再�
         startActivation: async (spec) => {
           full = spec;
           seen = read(spec);
-          return { childId: "c", result: Promise.resolve({ structured: { passed: true, reason: "ok" }, output: [], stopReason: "completed" }) };
+          return { childId: "c", result: Promise.resolve(verifierResult(true, "ok")) };
         },
       },
       tools: { schemas: () => [{ name: "read" }] },
@@ -257,14 +243,13 @@ console.log("\nD4B 拍平载荷：dsh 0.3 宿主只读 spec 顶层，且不再�
   const complete = (r) => r?.parent === parentAgent &&
     r?.prompt?.[0]?.text?.includes("## 检查依据") &&
     r?.agentPreset === VERIFIER_PRESET_ID &&
-    r?.outputSchema?.type === "object" &&
     r?.agentOptions?.provider === "openai" && r?.agentOptions?.model === "gpt-5";
-  const fields = ({ parent, prompt, agentPreset, outputSchema, agentOptions }) =>
-    ({ parent, prompt, agentPreset, outputSchema, agentOptions });
+  const fields = ({ parent, prompt, agentPreset, agentOptions }) =>
+    ({ parent, prompt, agentPreset, agentOptions });
 
   const rc3 = host((spec) => fields(spec));
   const v3 = await runVerifier({ ctx: rc3.ctx }, req());
-  check("dsh 0.3 拍平宿主（只读顶层）拿到完整参数并成功启动",
+  check("dsh 0.4 拍平宿主（只读顶层）拿到完整参数并成功启动",
     v3.status === "passed" && complete(rc3.seen()), JSON.stringify({ status: v3.status, seen: Object.keys(rc3.seen() ?? {}) }));
 
   // 0.2.x 的 request 嵌套镜像已删除：payload 只保留宿主实际读取的拍平字段。
@@ -278,7 +263,7 @@ console.log("\nD4B 拍平载荷：dsh 0.3 宿主只读 spec 顶层，且不再�
 {
   const wf = { name: "loop", steps: [{ id: "s", check: "核对 X" }], manual_step: [], warnings: [] };
   const req = () => ({ instId: "t", step: wf.steps[0], workflow: wf, userTask: "u", checkIndex: 0, artifactsRelDir: ".dsh/ralph-flow/artifacts/t", signal: new AbortController().signal });
-  const ALL = { outputSchema: true, agentPreset: true };
+  const ALL = { agentPreset: true };
   const FRESH = (caps = ALL) => ({ name: "p", capabilities: caps, inheritsParentContext: false });
   /**
    * providers: { 名字: provider 描述 } —— 模拟 rc.3 的 `ctx.subagents`：**只有 getProvider**，
@@ -294,12 +279,12 @@ console.log("\nD4B 拍平载荷：dsh 0.3 宿主只读 spec 顶层，且不再�
         startActivation: async (spec) => {
           startCalls++;
           started.push(spec.provider);
-          return { childId: "c", result: Promise.resolve({ structured: { passed: true, reason: "ok" }, output: [], stopReason: "completed" }) };
+          return { childId: "c", result: Promise.resolve(verifierResult(true, "ok")) };
         },
         start: async (name) => {
           startCalls++;
           started.push(name);
-          return { id: "c", result: Promise.resolve({ structured: { passed: true, reason: "ok" }, output: [], stopReason: "completed" }) };
+          return { id: "c", result: Promise.resolve(verifierResult(true, "ok")) };
         },
       },
       tools: { schemas: () => [{ name: "read" }] },
@@ -365,7 +350,7 @@ console.log("\nD4B 拍平载荷：dsh 0.3 宿主只读 spec 顶层，且不再�
   }
   // ⑤ 全新上下文但缺能力 → infra，理由点名缺哪个，且不调用 start
   {
-    const m = mk({ spawn: { name: "spawn", capabilities: { outputSchema: true }, inheritsParentContext: false } });
+    const m = mk({ spawn: { name: "spawn", capabilities: {}, inheritsParentContext: false } });
     const v = await runVerifier({ ctx: m.ctx, providerName: "spawn" }, req());
     check("全新后端缺少 agentPreset 能力 → infra", v.status === "infra", JSON.stringify(v));
     check("理由点名配置键、provider 与缺失的 agentPreset 能力",
@@ -374,7 +359,7 @@ console.log("\nD4B 拍平载荷：dsh 0.3 宿主只读 spec 顶层，且不再�
   }
   {
     // 只声明旧版 persona/toolFilter 的后端不再被接受：稳定 infra，且一次委派都不发。
-    const m = mk({ legacy: { name: "legacy", capabilities: { outputSchema: true, persona: true, toolFilter: true }, inheritsParentContext: false } });
+    const m = mk({ legacy: { name: "legacy", capabilities: { persona: true, toolFilter: true }, inheritsParentContext: false } });
     const v = await runVerifier({ ctx: m.ctx, providerName: "legacy" }, req());
     check("只有旧版 persona/toolFilter 能力的全新后端 → infra（不再走 legacy）", v.status === "infra", JSON.stringify({ s: v.status, n: m.started }));
     check("旧版后端 → startActivation 零调用（不是先委派后判故障）", m.startCalls() === 0, `startCalls=${m.startCalls()}`);
@@ -389,14 +374,14 @@ console.log("\nD4B 拍平载荷：dsh 0.3 宿主只读 spec 顶层，且不再�
 
 console.log("\nD6 兜底配方退役：无 check 的步骤不得被委派（fail-closed，绝不静默生成通用配方）");
 {
-  const ALL = { outputSchema: true, agentPreset: true };
+  const ALL = { agentPreset: true };
   let startCalls = 0;
   const ctx = {
     subagents: {
       getProvider: () => ({ capabilities: ALL, inheritsParentContext: false }),
       startActivation: async () => {
         startCalls++;
-        return { childId: "c", result: Promise.resolve({ structured: { passed: true, reason: "ok" }, output: [], stopReason: "completed" }) };
+        return { childId: "c", result: Promise.resolve(verifierResult(true, "ok")) };
       },
     },
     tools: { schemas: () => [{ name: "read" }] },
@@ -423,7 +408,7 @@ console.log("D7 子代理池满：验证委派排队等槽，不把判定打成 
   let attempts = 0;
   const poolFull = {
     subagents: {
-      getProvider: () => ({ capabilities: { outputSchema: true, agentPreset: true }, inheritsParentContext: false }),
+      getProvider: () => ({ capabilities: { agentPreset: true }, inheritsParentContext: false }),
       startActivation: async () => {
         attempts += 1;
         if (attempts <= 2) {
@@ -431,7 +416,7 @@ console.log("D7 子代理池满：验证委派排队等槽，不把判定打成 
           error.code = "ACTIVATION_LIMIT_REACHED";
           throw error;
         }
-        return { childId: "child", result: Promise.resolve({ output: [], structured: { passed: true, reason: "ok" }, stopReason: "completed" }) };
+        return { childId: "child", result: Promise.resolve(verifierResult(true, "ok")) };
       },
     },
     tools: { schemas: () => [{ name: "read" }] },
@@ -443,7 +428,7 @@ console.log("D7 子代理池满：验证委派排队等槽，不把判定打成 
   let boomCount = 0;
   const boom = {
     subagents: {
-      getProvider: () => ({ capabilities: { outputSchema: true, agentPreset: true }, inheritsParentContext: false }),
+      getProvider: () => ({ capabilities: { agentPreset: true }, inheritsParentContext: false }),
       startActivation: async () => { boomCount += 1; throw new Error("provider exploded"); },
     },
     tools: { schemas: () => [{ name: "read" }] },
@@ -454,7 +439,7 @@ console.log("D7 子代理池满：验证委派排队等槽，不把判定打成 
 }
 
 
-console.log("\nD8 发布后取消闭环：dispose + 监听移除（dsh 0.3 的 caller 取消契约）");
+console.log("\nD8 发布后取消闭环：dispose + 监听移除（dsh 0.4 的 caller 取消契约）");
 {
   const wf = { name: "loop", steps: [{ id: "s", check: "核对 X" }], manual_step: [], warnings: [] };
   const req = (signal) => ({
@@ -478,7 +463,7 @@ console.log("\nD8 发布后取消闭环：dispose + 监听移除（dsh 0.3 的 c
   };
   const provider = (startActivation) => ({
     subagents: {
-      getProvider: () => ({ capabilities: { outputSchema: true, agentPreset: true }, inheritsParentContext: false }),
+      getProvider: () => ({ capabilities: { agentPreset: true }, inheritsParentContext: false }),
       startActivation,
     },
     agents: { get: () => undefined },
@@ -491,7 +476,7 @@ console.log("\nD8 发布后取消闭环：dispose + 监听移除（dsh 0.3 的 c
     const ctx = provider(async () => ({
       childId: "ok",
       dispose: async () => { disposed += 1; },
-      result: Promise.resolve({ structured: { passed: true, reason: "ok" }, output: [], stopReason: "completed" }),
+      result: Promise.resolve(verifierResult(true, "ok")),
     }));
     const v = await runVerifier({ ctx }, req(s.signal));
     check("正常完成 → 判定照常解析", v.status === "passed", JSON.stringify(v));
@@ -538,7 +523,7 @@ console.log("\nD8 发布后取消闭环：dispose + 监听移除（dsh 0.3 的 c
     resolveStart({
       childId: "late",
       dispose: async () => { disposed += 1; },
-      result: Promise.resolve({ structured: { passed: true, reason: "ok" }, output: [], stopReason: "completed" }),
+      result: Promise.resolve(verifierResult(true, "ok")),
     });
     const v = await running;
     check("启动窗口期取消 → 句柄返回后立即 dispose（不留孤儿）", disposed === 1, `disposed=${disposed}`);
@@ -570,7 +555,7 @@ console.log("\nD9 实例取消 → 在飞验证子会话 dispose（引擎 + 真�
   let startedCount = 0;
   const ctx = {
     subagents: {
-      getProvider: () => ({ capabilities: { outputSchema: true, agentPreset: true }, inheritsParentContext: false }),
+      getProvider: () => ({ capabilities: { agentPreset: true }, inheritsParentContext: false }),
       startActivation: async (spec) => {
         startedCount += 1;
         const signal = spec.signal;
